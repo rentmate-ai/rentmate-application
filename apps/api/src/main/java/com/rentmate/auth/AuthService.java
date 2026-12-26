@@ -4,10 +4,8 @@ import com.rentmate.audit.AuditService;
 import com.rentmate.auth.AuthDtos.ActionAckResponse;
 import com.rentmate.auth.AuthDtos.AuthTokenResponse;
 import com.rentmate.auth.AuthDtos.AuthUserSummary;
-import com.rentmate.auth.AuthDtos.ForgotPasswordRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
-import com.rentmate.auth.AuthDtos.ResetPasswordRequest;
 import com.rentmate.auth.AuthDtos.SignupRequest;
 import com.rentmate.auth.AuthDtos.VerifyEmailRequest;
 import com.rentmate.common.crypto.TokenHashUtil;
@@ -21,12 +19,16 @@ import com.rentmate.user.UserRole;
 import com.rentmate.user.UserStatus;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -45,6 +47,41 @@ public class AuthService {
     private final String defaultCountry;
     private final String defaultLocale;
     private final String defaultTimezone;
+    private Set<String> adminBootstrapEmails = Set.of();
+
+    @Autowired(required = false)
+    public void setAdminBootstrapEmails(
+            @Value("${rentmate.admin.bootstrap-emails:}") String rawEmails) {
+        String source =
+                rawEmails != null && !rawEmails.isBlank()
+                        ? rawEmails
+                        : System.getenv("ADMIN_BOOTSTRAP_EMAILS");
+        if (source == null || source.isBlank()) {
+            this.adminBootstrapEmails = Set.of();
+        } else {
+            this.adminBootstrapEmails =
+                    Arrays.stream(source.split(","))
+                            .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                            .filter(s -> !s.isEmpty())
+                            .collect(Collectors.toSet());
+        }
+    }
+
+    private void ensureBootstrapAdminRole(UserDocument user) {
+        if (user.getEmail() == null) {
+            return;
+        }
+        String normalized = user.getEmail().trim().toLowerCase(Locale.ROOT);
+        if (adminBootstrapEmails.contains(normalized)
+                && (user.getRoles() == null || !user.getRoles().contains(UserRole.ADMIN))) {
+            Set<UserRole> roles =
+                    user.getRoles() != null ? new HashSet<>(user.getRoles()) : new HashSet<>();
+            roles.add(UserRole.ADMIN);
+            user.setRoles(roles);
+            user.setUpdatedAt(Instant.now());
+            userRepository.save(user);
+        }
+    }
 
     public AuthService(
             UserRepository userRepository,
@@ -77,7 +114,10 @@ public class AuthService {
             throw new ConflictException("EMAIL_EXISTS", "An account with this email already exists.");
         }
 
-        Set<UserRole> assignedRoles = resolvePublicRoles(req.roles());
+        Set<UserRole> assignedRoles = new HashSet<>(resolvePublicRoles(req.roles()));
+        if (adminBootstrapEmails.contains(normalizedEmail)) {
+            assignedRoles.add(UserRole.ADMIN);
+        }
         Instant now = Instant.now();
 
         UserDocument user = new UserDocument();
@@ -125,6 +165,12 @@ public class AuthService {
             throw new UnauthorizedException("INVALID_CREDENTIALS", "Invalid email or password.");
         }
 
+        if (adminBootstrapEmails.contains(normalizedEmail)) {
+            Set<UserRole> roles =
+                    user.getRoles() != null ? new HashSet<>(user.getRoles()) : new HashSet<>();
+            roles.add(UserRole.ADMIN);
+            user.setRoles(roles);
+        }
         user.setLastLoginAt(Instant.now());
         user.setUpdatedAt(Instant.now());
         userRepository.save(user);
@@ -165,6 +211,8 @@ public class AuthService {
                         now,
                         session.deviceLabel(),
                         session.createdAt()));
+
+        ensureBootstrapAdminRole(user);
 
         String device = req.deviceLabel() != null ? req.deviceLabel() : session.deviceLabel();
         return createSessionResponse(user, device);
@@ -241,51 +289,6 @@ public class AuthService {
         markTokenUsed(tokenDoc, now);
         auditService.record(user.getId(), "EMAIL_VERIFIED", "USER", user.getId(), Map.of());
         return new ActionAckResponse("Email verified successfully.");
-    }
-
-    public ActionAckResponse forgotPassword(ForgotPasswordRequest req) {
-        String normalizedEmail = req.email().trim().toLowerCase(Locale.ROOT);
-        userRepository
-                .findByEmailIgnoreCase(normalizedEmail)
-                .filter(u -> u.getStatus() != UserStatus.DELETED && u.getStatus() != UserStatus.SUSPENDED)
-                .ifPresent(
-                        user -> {
-                            String token =
-                                    issueActionToken(
-                                            user.getId(), AuthTokenDocument.TokenPurpose.PASSWORD_RESET, 1);
-                            emailService.sendPasswordResetEmail(normalizedEmail, token);
-                            auditService.record(
-                                    user.getId(), "PASSWORD_RESET_REQUESTED", "USER", user.getId(), Map.of());
-                        });
-        // Always return generic response to prevent account enumeration.
-        return new ActionAckResponse("If an account exists for that email, reset instructions were sent.");
-    }
-
-    public ActionAckResponse resetPassword(ResetPasswordRequest req) {
-        Instant now = Instant.now();
-        String hash = TokenHashUtil.sha256Hex(req.token());
-        AuthTokenDocument tokenDoc =
-                authTokenRepository
-                        .findByTokenHashAndPurpose(hash, AuthTokenDocument.TokenPurpose.PASSWORD_RESET)
-                        .orElseThrow(() -> new BadRequestException("INVALID_TOKEN", "Reset token is invalid."));
-
-        if (!tokenDoc.isUsable(now)) {
-            throw new BadRequestException("EXPIRED_TOKEN", "Reset token has expired or been used.");
-        }
-
-        UserDocument user =
-                userRepository
-                        .findById(tokenDoc.userId())
-                        .orElseThrow(() -> new BadRequestException("INVALID_TOKEN", "Account not found."));
-
-        user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
-        user.setUpdatedAt(now);
-        userRepository.save(user);
-
-        markTokenUsed(tokenDoc, now);
-        logoutAll(user.getId());
-        auditService.record(user.getId(), "PASSWORD_RESET_COMPLETED", "USER", user.getId(), Map.of());
-        return new ActionAckResponse("Password has been reset.");
     }
 
     private AuthTokenResponse createSessionResponse(UserDocument user, String deviceLabel) {

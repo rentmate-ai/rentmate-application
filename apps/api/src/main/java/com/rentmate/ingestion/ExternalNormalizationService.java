@@ -89,6 +89,10 @@ public class ExternalNormalizationService {
 
         double confidence = 1.0 - (missing.size() * 0.22);
         if (description == null || description.length() < 15) confidence -= 0.08;
+        if (record.rawMetadata() != null
+                && record.rawMetadata().get("confidence") instanceof Number num) {
+            confidence = num.doubleValue();
+        }
         confidence = Math.max(0.0, Math.min(1.0, Math.round(confidence * 1000.0) / 1000.0));
 
         Map<String, Object> attribution = new LinkedHashMap<>();
@@ -97,6 +101,23 @@ public class ExternalNormalizationService {
         attribution.put("sourceUrl", record.canonicalSourceUrl());
         if (provider.getTermsUrl() != null) {
             attribution.put("termsUrl", provider.getTermsUrl());
+        }
+        if (record.rawMetadata() != null) {
+            for (String contactKey :
+                    List.of(
+                            "contactPhone",
+                            "contactWhatsapp",
+                            "contactEmail",
+                            "contactName",
+                            "contactHandle",
+                            "otherContactInfo",
+                            "externalPostUrl",
+                            "postedOnBehalfOfAdmin")) {
+                Object val = record.rawMetadata().get(contactKey);
+                if (val != null) {
+                    attribution.put(contactKey, val);
+                }
+            }
         }
 
         return new IngestionModels.NormalizedExternalListing(

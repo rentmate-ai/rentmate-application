@@ -110,4 +110,104 @@ describe("SearchPage", () => {
     );
     expect(geoCall).toBeDefined();
   });
+
+  it("parses Search with AI on Explore, applies filters visually, and shows matching listings", async () => {
+    const aiMatchedListing = {
+      id: "explore-ai-1",
+      listingType: "ENTIRE_PROPERTY",
+      title: "Furnished 2BHK in Financial District",
+      status: "ACTIVE",
+      sourceType: "USER_POSTED",
+      rentMinor: 2800000,
+      currency: "INR",
+      billingPeriod: "MONTHLY",
+      countryCode: "IN",
+      cityName: "Hyderabad",
+      localityName: "Financial District",
+      furnishing: "FURNISHED",
+      occupancyType: "ANY",
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/ai/alerts/draft-from-text")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              name: "Hyderabad 2BHK",
+              filters: {
+                city: "Hyderabad",
+                localities: ["Financial District"],
+                listingTypes: ["ENTIRE_PROPERTY"],
+                maxRentMinor: 3000000,
+                furnishing: ["FURNISHED"],
+                brokerageType: "NO_BROKERAGE",
+              },
+              summaryTags: ["Hyderabad", "Entire Property", "Max ₹30,000"],
+              notificationEnabled: true,
+              fallbackUsed: false,
+              modelUsed: "gemini",
+            },
+            meta: { requestId: "r-ai" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/search/facets")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              totalActive: 1,
+              listingTypes: [],
+              furnishing: [],
+              cities: [{ key: "Hyderabad", count: 1 }],
+              brokerageTypes: [],
+            },
+            meta: { requestId: "r-fac" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("city=Hyderabad") && url.includes("maxRentMinor=3000000")) {
+        return new Response(
+          JSON.stringify({
+            data: { items: [aiMatchedListing], totalMatching: 1 },
+            meta: { requestId: "r-match", nextCursor: null },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: { items: [], totalMatching: 0 },
+          meta: { requestId: "r-init", nextCursor: null },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    render(<SearchPage />);
+
+    const aiInput = screen.getByLabelText("Search properties with AI");
+    fireEvent.change(aiInput, {
+      target: { value: "Furnished 2BHK in Financial District Hyderabad under 30k no brokerage" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search with AI ✨" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Furnished 2BHK in Financial District")).toBeDefined();
+    });
+
+    expect((screen.getByLabelText("Furnishing filter") as HTMLSelectElement).value).toBe("FURNISHED");
+
+    const filteredCall = fetchMock.mock.calls.find(
+      ([u]) =>
+        typeof u === "string" &&
+        u.includes("/api/v1/search/listings") &&
+        u.includes("city=Hyderabad") &&
+        u.includes("listingType=ENTIRE_PROPERTY") &&
+        u.includes("maxRentMinor=3000000")
+    );
+    expect(filteredCall).toBeDefined();
+  });
 });

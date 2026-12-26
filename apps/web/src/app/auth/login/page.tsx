@@ -26,7 +26,11 @@ export default function LoginPage() {
         body: JSON.stringify({ email, password, deviceLabel: "web-browser" }),
       });
       saveAuthSession(session);
-      router.push("/my-listings");
+      if (session.user.roles?.includes("ADMIN") || session.user.roles?.includes("DATA_OPS")) {
+        router.push("/admin");
+      } else {
+        router.push("/my-listings");
+      }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Login failed.");
     } finally {
@@ -81,10 +85,7 @@ export default function LoginPage() {
               </button>
             </form>
           </ClientOnly>
-          <div className="mt-4 flex justify-between text-xs text-slate-600">
-            <Link href="/auth/forgot-password" className="hover:text-indigo-600">
-              Forgot password?
-            </Link>
+          <div className="mt-4 flex justify-end text-xs text-slate-600">
             <Link href="/auth/signup" className="font-semibold text-indigo-600">
               Create account
             </Link>

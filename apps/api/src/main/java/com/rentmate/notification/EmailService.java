@@ -35,16 +35,6 @@ public class EmailService {
                         + "\n\nThis link expires in 24 hours.");
     }
 
-    public void sendPasswordResetEmail(String toEmail, String rawToken) {
-        String resetUrl = appBaseUrl + "/auth/reset-password?token=" + rawToken;
-        sendSafe(
-                toEmail,
-                "Reset your RentMate AI password",
-                "A password reset was requested for your RentMate AI account.\n\nReset your password at:\n"
-                        + resetUrl
-                        + "\n\nThis link expires in 1 hour. If you did not request this, ignore this email.");
-    }
-
     public void sendAlertEmail(String toEmail, String title, String messageBody) {
         sendSafe(toEmail, title, messageBody);
     }

@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -27,6 +28,7 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -49,14 +51,23 @@ public class AdminIngestionController {
             String feedUrl,
             String termsUrl,
             @Min(60) Integer minimumIntervalSeconds,
-            Double autoPublishConfidenceThreshold) {}
+            Double autoPublishConfidenceThreshold,
+            Boolean enabled) {}
 
     public record UpdateSourceRequest(
+            String displayName,
+            String providerType,
             Boolean enabled,
             String feedUrl,
             String termsUrl,
             @Min(60) Integer minimumIntervalSeconds,
             Double autoPublishConfidenceThreshold) {}
+
+    public record ImportFromTextRequest(
+            @NotBlank String rawText,
+            String sourceUrl,
+            String sourceName,
+            Boolean autoPublish) {}
 
     public record TriggerRunRequest(List<SourceRecord> sandboxRecords) {}
 
@@ -72,6 +83,12 @@ public class AdminIngestionController {
     private final ReportRepository reportRepository;
     private final ListingRepository listingRepository;
     private final AuditService auditService;
+    private ExternalWebLlmService externalWebLlmService;
+
+    @Autowired(required = false)
+    public void setExternalWebLlmService(ExternalWebLlmService externalWebLlmService) {
+        this.externalWebLlmService = externalWebLlmService;
+    }
 
     public AdminIngestionController(
             SourceProviderRepository providerRepository,
@@ -131,14 +148,16 @@ public class AdminIngestionController {
                 req.targetSourceType() != null ? req.targetSourceType() : SourceType.PARTNER_FEED);
         doc.setFeedUrl(req.feedUrl());
         doc.setTermsUrl(req.termsUrl());
-        // Always disabled by default until source approval checklist is complete.
-        doc.setEnabled(false);
+        doc.setEnabled(Boolean.TRUE.equals(req.enabled()));
+        doc.setOwnerAdminUserId(actor.userId());
+        doc.setAiExtractionEnabled(doc.getProviderType().toUpperCase().contains("LLM"));
         doc.setMinimumIntervalSeconds(
                 req.minimumIntervalSeconds() != null ? req.minimumIntervalSeconds() : 3600);
+        doc.setNextRunAt(doc.isEnabled() ? now : null);
         doc.setAutoPublishConfidenceThreshold(
                 req.autoPublishConfidenceThreshold() != null
                         ? req.autoPublishConfidenceThreshold()
-                        : 0.85);
+                        : 0.7);
         doc.setCreatedAt(now);
         doc.setUpdatedAt(now);
         providerRepository.save(doc);
@@ -162,17 +181,32 @@ public class AdminIngestionController {
                 providerRepository
                         .findById(id)
                         .orElseThrow(() -> new ResourceNotFoundException("Source provider not found."));
+        if (req.displayName() != null && !req.displayName().isBlank()) {
+            doc.setDisplayName(req.displayName().trim());
+        }
+        if (req.providerType() != null && !req.providerType().isBlank()) {
+            doc.setProviderType(req.providerType().trim());
+            doc.setAiExtractionEnabled(doc.getProviderType().toUpperCase().contains("LLM"));
+        }
         if (req.feedUrl() != null && !req.feedUrl().isBlank()) {
             urlGuard.validateSafeUrl(req.feedUrl());
             doc.setFeedUrl(req.feedUrl().trim());
         }
         if (req.termsUrl() != null) doc.setTermsUrl(req.termsUrl());
-        if (req.enabled() != null) doc.setEnabled(req.enabled());
+        if (req.enabled() != null) {
+            doc.setEnabled(req.enabled());
+            if (req.enabled() && doc.getNextRunAt() == null) {
+                doc.setNextRunAt(Instant.now());
+            }
+        }
         if (req.minimumIntervalSeconds() != null) {
             doc.setMinimumIntervalSeconds(req.minimumIntervalSeconds());
         }
         if (req.autoPublishConfidenceThreshold() != null) {
             doc.setAutoPublishConfidenceThreshold(req.autoPublishConfidenceThreshold());
+        }
+        if (doc.getOwnerAdminUserId() == null) {
+            doc.setOwnerAdminUserId(actor.userId());
         }
         doc.setUpdatedAt(Instant.now());
         providerRepository.save(doc);
@@ -184,6 +218,75 @@ public class AdminIngestionController {
                 id,
                 Map.of("enabled", doc.isEnabled()));
         return ApiResponse.ok(doc, requestId(request));
+    }
+
+    @DeleteMapping("/sources/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiResponse<Map<String, String>> deleteSource(
+            @PathVariable String id,
+            @AuthenticationPrincipal AuthenticatedUser actor,
+            HttpServletRequest request) {
+        SourceProviderDocument doc =
+                providerRepository
+                        .findById(id)
+                        .orElseThrow(() -> new ResourceNotFoundException("Source provider not found."));
+        providerRepository.delete(doc);
+        auditService.record(
+                actor.userId(), "SOURCE_PROVIDER_DELETED", "SOURCE_PROVIDER", id, Map.of());
+        return ApiResponse.ok(Map.of("deleted", id), requestId(request));
+    }
+
+    @PostMapping("/sources/import-from-text")
+    public ApiResponse<IngestionRunDocument> importFromTextWithLlm(
+            @AuthenticationPrincipal AuthenticatedUser actor,
+            @Valid @RequestBody ImportFromTextRequest req,
+            HttpServletRequest request)
+            throws Exception {
+        if (externalWebLlmService == null) {
+            throw new IllegalStateException("ExternalWebLlmService not configured.");
+        }
+        if (req.sourceUrl() != null && !req.sourceUrl().isBlank()) {
+            urlGuard.validateSafeUrl(req.sourceUrl());
+        }
+        String srcName =
+                req.sourceName() != null && !req.sourceName().isBlank()
+                        ? req.sourceName().trim()
+                        : "Admin External Post Import";
+        List<SourceRecord> records =
+                externalWebLlmService.extractRecordsFromText(
+                        req.rawText(), req.sourceUrl(), srcName);
+
+        String code = "ADMIN_LLM_TEXT_" + actor.userId().substring(0, Math.min(8, actor.userId().length()));
+        SourceProviderDocument provider =
+                providerRepository
+                        .findByProviderCode(code)
+                        .orElseGet(
+                                () -> {
+                                    Instant now = Instant.now();
+                                    SourceProviderDocument p = new SourceProviderDocument();
+                                    p.setId(UUID.randomUUID().toString());
+                                    p.setProviderCode(code);
+                                    p.setDisplayName(srcName);
+                                    p.setProviderType("PUBLIC_WEB_LLM");
+                                    p.setTargetSourceType(SourceType.PUBLIC_FEED);
+                                    p.setEnabled(true);
+                                    p.setAiExtractionEnabled(true);
+                                    p.setOwnerAdminUserId(actor.userId());
+                                    p.setMinimumIntervalSeconds(3600);
+                                    p.setAutoPublishConfidenceThreshold(0.5);
+                                    p.setCreatedAt(now);
+                                    p.setUpdatedAt(now);
+                                    return providerRepository.save(p);
+                                });
+        provider.setOwnerAdminUserId(actor.userId());
+        provider.setEnabled(true);
+        provider.setAutoPublishConfidenceThreshold(
+                Boolean.FALSE.equals(req.autoPublish()) ? 1.1 : 0.4);
+        providerRepository.save(provider);
+
+        IngestionRunDocument run =
+                orchestratorService.triggerRun(provider.getId(), actor.userId(), records);
+        return ApiResponse.ok(run, requestId(request));
     }
 
     @PostMapping("/sources/{id}/runs")

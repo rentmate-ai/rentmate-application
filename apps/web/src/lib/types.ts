@@ -317,3 +317,167 @@ export interface ListingDraftSuggestion {
   fallbackUsed: boolean;
   modelUsed: string;
 }
+
+export interface ReviewItem {
+  id: string;
+  listingId: string;
+  authorUserId: string;
+  authorDisplayName: string;
+  rating?: number | null;
+  comment: string;
+  createdAt: string;
+}
+
+export interface ListingReviewsResponse {
+  averageRating?: number | null;
+  totalReviews: number;
+  totalComments: number;
+  items: ReviewItem[];
+}
+
+export type UserStatus = "PENDING_VERIFICATION" | "ACTIVE" | "SUSPENDED" | "DELETED";
+export type ModerationStatus = string;
+export type SourceType = string;
+
+export interface AdminOverview {
+  totalUsers: number;
+  activeUsers: number;
+  blockedUsers: number;
+  totalListings: number;
+  activeListings: number;
+  blockedListings: number;
+  pendingReviewListings: number;
+  openReports: number;
+  totalReviews: number;
+  registeredSources: number;
+}
+
+export interface AdminUserDetail {
+  id: string;
+  email: string;
+  displayName: string;
+  phoneE164?: string | null;
+  status: UserStatus;
+  roles: string[];
+  countryCode: string;
+  city?: string | null;
+  emailVerified: boolean;
+  lastLoginAt?: string | null;
+  createdAt: string;
+  blockedReason?: string | null;
+  blockedAt?: string | null;
+  blockedBy?: string | null;
+  listingsCount: number;
+  activeListingsCount: number;
+  reportsAgainstCount: number;
+}
+
+export interface AdminListingDetail {
+  id: string;
+  title: string;
+  listingType: ListingType;
+  status: ListingStatus;
+  moderationStatus: ModerationStatus;
+  sourceType: SourceType;
+  rentMinor: number;
+  currency: string;
+  cityName?: string | null;
+  localityName?: string | null;
+  ownerUserId?: string | null;
+  ownerDisplayName: string;
+  ownerEmail?: string | null;
+  ownerStatus?: UserStatus | null;
+  reportCount: number;
+  reviewCount: number;
+  publishedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  primaryImageUrl?: string | null;
+}
+
+export interface AdminReviewDetail {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  authorUserId: string;
+  authorDisplayName: string;
+  rating?: number | null;
+  comment: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface AuditEventItem {
+  id: string;
+  actorUserId?: string | null;
+  action: string;
+  resourceType: string;
+  resourceId?: string | null;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export type AppFeedbackCategory =
+  | "GENERAL"
+  | "FEATURE_REQUEST"
+  | "BUG_REPORT"
+  | "UI_UX"
+  | "SEARCH_AI";
+
+export interface AppFeedbackItem {
+  id: string;
+  authorUserId: string;
+  authorDisplayName: string;
+  rating?: number | null;
+  category: AppFeedbackCategory | string;
+  title?: string | null;
+  comment: string;
+  createdAt: string;
+}
+
+export interface AppFeedbackListResponse {
+  averageRating?: number | null;
+  totalRatings: number;
+  totalFeedback: number;
+  items: AppFeedbackItem[];
+}
+
+export interface AdminSourceView {
+  provider: {
+    id: string;
+    providerCode: string;
+    displayName: string;
+    providerType: string;
+    targetSourceType?: string;
+    enabled: boolean;
+    minimumIntervalSeconds: number;
+    autoPublishConfidenceThreshold: number;
+    feedUrl?: string | null;
+    termsUrl?: string | null;
+    ownerAdminUserId?: string | null;
+    aiExtractionEnabled?: boolean;
+    lastRunAt?: string | null;
+    nextRunAt?: string | null;
+  };
+  connection?: {
+    status: string;
+    lastSuccessAt?: string | null;
+    lastErrorCode?: string | null;
+    consecutiveFailures?: number;
+  } | null;
+}
+
+export interface AdminIngestionRun {
+  id: string;
+  providerId: string;
+  providerCode: string;
+  status: string;
+  recordsFetched: number;
+  recordsCreated: number;
+  recordsUpdated: number;
+  recordsSkipped: number;
+  recordsFailed: number;
+  startedAt: string;
+  finishedAt?: string | null;
+  errorSummary?: Record<string, unknown> | null;
+}

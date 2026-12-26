@@ -7,7 +7,7 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { Navbar } from "@/components/Navbar";
 import { aiRequest, ApiClientError, apiRequest, formatMoneyMinor, getStoredUser } from "@/lib/api";
 import { useFavorites } from "@/lib/useFavorites";
-import type { ListingDetail } from "@/lib/types";
+import type { ListingDetail, ListingReviewsResponse } from "@/lib/types";
 
 const INQUIRY_TEMPLATES = [
   "Hi, is this place still available? I would love to schedule a visit this week.",
@@ -39,13 +39,29 @@ export default function ListingDetailPage() {
   const [inquiryStatus, setInquiryStatus] = useState<string | null>(null);
   const [revealedEmail, setRevealedEmail] = useState<string | null>(null);
 
+  const [currentUser, setCurrentUser] = useState<ReturnType<typeof getStoredUser>>(null);
+  const [reviewsData, setReviewsData] = useState<ListingReviewsResponse | null>(null);
+  const [reviewRating, setReviewRating] = useState<number | null>(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewMsg, setReviewMsg] = useState<string | null>(null);
+
+  function loadReviews(listingId: string) {
+    apiRequest<ListingReviewsResponse>(`/api/v1/listings/${listingId}/reviews`, {
+      auth: false,
+    })
+      .then(setReviewsData)
+      .catch(() => {});
+  }
+
   useEffect(() => {
     if (!params.listingId) return;
+    const user = getStoredUser();
+    setCurrentUser(user);
     apiRequest<ListingDetail>(`/api/v1/listings/${params.listingId}`)
       .then((data) => {
         setListing(data);
         setActiveImageIdx(0);
-        const user = getStoredUser();
         setIsOwner(
           Boolean(
             user && (user.id === data.ownerUserId || user.roles?.includes("ADMIN"))
@@ -55,6 +71,7 @@ export default function ListingDetailPage() {
       .catch((err) =>
         setError(err instanceof ApiClientError ? err.message : "Listing not found.")
       );
+    loadReviews(params.listingId);
   }, [params.listingId]);
 
   async function handleOwnerStatusAction(action: "mark-occupied" | "publish" | "pause") {
@@ -168,6 +185,46 @@ export default function ListingDetailPage() {
       setInquiryStatus(
         err instanceof ApiClientError ? err.message : "Please sign in to contact the owner."
       );
+    }
+  }
+
+  async function submitReview(e: React.FormEvent) {
+    e.preventDefault();
+    if (!listing || !reviewComment.trim()) return;
+    setReviewBusy(true);
+    setReviewMsg(null);
+    try {
+      await apiRequest(`/api/v1/listings/${listing.id}/reviews`, {
+        method: "POST",
+        body: JSON.stringify({
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+        }),
+      });
+      setReviewComment("");
+      setReviewMsg("Your review & comment has been posted.");
+      loadReviews(listing.id);
+    } catch (err) {
+      setReviewMsg(
+        err instanceof ApiClientError ? err.message : "Please sign in to post a comment or review."
+      );
+    } finally {
+      setReviewBusy(false);
+    }
+  }
+
+  async function deleteReview(reviewId: string) {
+    if (!listing) return;
+    setReviewBusy(true);
+    setReviewMsg(null);
+    try {
+      await apiRequest(`/api/v1/reviews/${reviewId}`, { method: "DELETE" });
+      setReviewMsg("Comment removed.");
+      loadReviews(listing.id);
+    } catch (err) {
+      setReviewMsg(err instanceof ApiClientError ? err.message : "Could not delete comment.");
+    } finally {
+      setReviewBusy(false);
     }
   }
 
@@ -624,11 +681,128 @@ export default function ListingDetailPage() {
               <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6">
                 <h2 className="text-lg font-semibold text-slate-900">Contact Poster</h2>
                 <p className="text-sm font-medium text-slate-800">
-                  {listing.ownerDisplayName ?? "RentMate Member"}
+                  {listing.ownerDisplayName ?? "RentMate Admin (External Post)"}
                 </p>
                 <p className="text-xs text-slate-500">
                   Contact policy: {listing.contactVisibility.replace("_", " ")}
                 </p>
+                {(() => {
+                  const attr = (listing.sourceAttribution ?? {}) as Record<string, unknown>;
+                  const reg = (listing.regionalAttributes ?? {}) as Record<string, unknown>;
+                  const extContact = ((reg.externalContact as Record<string, unknown> | undefined) ??
+                    attr) as Record<string, unknown>;
+                  const sourceUrl =
+                    typeof attr.sourceUrl === "string" && attr.sourceUrl.startsWith("http")
+                      ? attr.sourceUrl
+                      : typeof reg.externalPostUrl === "string" &&
+                          reg.externalPostUrl.startsWith("http")
+                        ? reg.externalPostUrl
+                        : null;
+                  const contactPhone =
+                    typeof extContact.contactPhone === "string" ? extContact.contactPhone : null;
+                  const contactWhatsapp =
+                    typeof extContact.contactWhatsapp === "string"
+                      ? extContact.contactWhatsapp
+                      : null;
+                  const contactEmail =
+                    typeof extContact.contactEmail === "string" ? extContact.contactEmail : null;
+                  const contactName =
+                    typeof extContact.contactName === "string" ? extContact.contactName : null;
+                  const contactHandle =
+                    typeof extContact.contactHandle === "string" ? extContact.contactHandle : null;
+                  const otherContact =
+                    typeof extContact.otherContactInfo === "string"
+                      ? extContact.otherContactInfo
+                      : null;
+                  const hasExtInfo = Boolean(
+                    sourceUrl ||
+                      contactPhone ||
+                      contactWhatsapp ||
+                      contactEmail ||
+                      contactName ||
+                      contactHandle ||
+                      otherContact ||
+                      attr.postedOnBehalfOfAdmin
+                  );
+                  if (!hasExtInfo) return null;
+                  return (
+                    <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-indigo-900">
+                          External Post &amp; Contact Details
+                        </span>
+                        {Boolean(attr.postedOnBehalfOfAdmin) && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Posted by Admin
+                          </span>
+                        )}
+                      </div>
+                      {typeof attr.providerName === "string" && (
+                        <p className="text-slate-600">Source: {attr.providerName}</p>
+                      )}
+                      {contactName && (
+                        <p className="text-slate-800">
+                          Contact Name: <strong>{contactName}</strong>
+                        </p>
+                      )}
+                      {contactPhone && (
+                        <p>
+                          Phone:{" "}
+                          <a
+                            href={`tel:${contactPhone.replace(/\s+/g, "")}`}
+                            className="font-semibold text-indigo-700 hover:underline"
+                          >
+                            {contactPhone}
+                          </a>
+                        </p>
+                      )}
+                      {contactWhatsapp && (
+                        <p>
+                          WhatsApp:{" "}
+                          <a
+                            href={
+                              contactWhatsapp.startsWith("http")
+                                ? contactWhatsapp
+                                : `https://wa.me/${contactWhatsapp.replace(/[^0-9]/g, "")}`
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-emerald-700 hover:underline"
+                          >
+                            {contactWhatsapp} ↗
+                          </a>
+                        </p>
+                      )}
+                      {contactEmail && (
+                        <p>
+                          Email:{" "}
+                          <a
+                            href={`mailto:${contactEmail}`}
+                            className="font-semibold text-indigo-700 hover:underline"
+                          >
+                            {contactEmail}
+                          </a>
+                        </p>
+                      )}
+                      {contactHandle && (
+                        <p className="text-slate-800">
+                          Handle / DM: <strong>{contactHandle}</strong>
+                        </p>
+                      )}
+                      {otherContact && <p className="text-slate-700">{otherContact}</p>}
+                      {sourceUrl && (
+                        <a
+                          href={sourceUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 inline-flex w-full items-center justify-center gap-1 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                        >
+                          Open Original Post ↗
+                        </a>
+                      )}
+                    </div>
+                  );
+                })()}
                 {revealedEmail && (
                   <p className="rounded-lg bg-emerald-50 p-2.5 text-xs font-medium text-emerald-800">
                     Contact Email: {revealedEmail}
@@ -710,6 +884,183 @@ export default function ListingDetailPage() {
                 )}
               </div>
             </div>
+
+            <section
+              id="reviews"
+              className="rounded-2xl border border-slate-200 bg-white p-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900">
+                    Reviews &amp; Comments
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Ask questions about this society, commute, or flatmate vibe, or share a review if you visited.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  {reviewsData && reviewsData.averageRating !== null && reviewsData.averageRating !== undefined ? (
+                    <div className="flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-800">
+                      <span>★ {reviewsData.averageRating.toFixed(1)}</span>
+                      <span className="text-xs font-normal text-amber-700">
+                        ({reviewsData.totalReviews} {reviewsData.totalReviews === 1 ? "rating" : "ratings"})
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">
+                      No ratings yet
+                    </span>
+                  )}
+                  <span className="text-xs text-slate-500">
+                    {reviewsData?.totalComments ?? 0}{" "}
+                    {(reviewsData?.totalComments ?? 0) === 1 ? "comment" : "comments"}
+                  </span>
+                </div>
+              </div>
+
+              <ClientOnly>
+                <form
+                  onSubmit={submitReview}
+                  className="mt-5 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-700">
+                      Optional Star Rating
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() =>
+                            setReviewRating((prev) => (prev === star ? null : star))
+                          }
+                          aria-label={`Rate ${star} stars`}
+                          className={`rounded-lg px-2 py-1 text-sm transition ${
+                            reviewRating !== null && star <= reviewRating
+                              ? "bg-amber-100 text-amber-600"
+                              : "bg-white text-slate-400 hover:text-amber-500"
+                          }`}
+                        >
+                          ★
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setReviewRating(null)}
+                        className={`ml-1 rounded-lg px-2 py-1 text-[11px] font-medium ${
+                          reviewRating === null
+                            ? "bg-indigo-100 text-indigo-700"
+                            : "bg-white text-slate-500 hover:bg-slate-100"
+                        }`}
+                      >
+                        Comment only
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={3}
+                    required
+                    minLength={2}
+                    maxLength={1500}
+                    placeholder={
+                      currentUser
+                        ? "Write your review, question, or feedback about this post..."
+                        : "Sign in to write a review or comment..."
+                    }
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {reviewMsg ? (
+                      <p className="text-xs text-indigo-700">{reviewMsg}</p>
+                    ) : (
+                      <span className="text-[11px] text-slate-500">
+                        {currentUser
+                          ? `Posting as ${currentUser.displayName}`
+                          : "Please sign in before posting."}
+                      </span>
+                    )}
+                    {currentUser ? (
+                      <button
+                        type="submit"
+                        disabled={reviewBusy || !reviewComment.trim()}
+                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {reviewBusy ? "Posting..." : "Post Review / Comment"}
+                      </button>
+                    ) : (
+                      <Link
+                        href="/auth/login"
+                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        Sign in to comment
+                      </Link>
+                    )}
+                  </div>
+                </form>
+              </ClientOnly>
+
+              <div className="mt-5 space-y-3">
+                {!reviewsData || reviewsData.items.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-xs text-slate-500">
+                    No reviews or comments yet. Be the first to ask a question or leave a review.
+                  </p>
+                ) : (
+                  reviewsData.items.map((item) => {
+                    const canDelete = Boolean(
+                      currentUser &&
+                        (currentUser.id === item.authorUserId ||
+                          currentUser.roles?.includes("ADMIN"))
+                    );
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-slate-200 bg-white p-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900">
+                              {item.authorDisplayName}
+                            </span>
+                            {item.authorUserId === listing.ownerUserId && (
+                              <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                Poster
+                              </span>
+                            )}
+                            {item.rating !== null && item.rating !== undefined && (
+                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                                {"★".repeat(item.rating)}
+                                {"☆".repeat(Math.max(0, 5 - item.rating))}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-[11px] text-slate-400">
+                              {new Date(item.createdAt).toLocaleDateString()}
+                            </span>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                disabled={reviewBusy}
+                                onClick={() => deleteReview(item.id)}
+                                className="text-[11px] font-semibold text-red-600 hover:underline disabled:opacity-50"
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <p className="mt-2 whitespace-pre-line text-sm text-slate-700">
+                          {item.comment}
+                        </p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
           </div>
         )}
       </main>

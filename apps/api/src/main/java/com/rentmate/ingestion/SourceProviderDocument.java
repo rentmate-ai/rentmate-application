@@ -21,6 +21,10 @@ public class SourceProviderDocument {
     private int minimumIntervalSeconds;
     private Map<String, Object> rateLimitConfig;
     private Map<String, Object> retentionPolicy;
+    private String ownerAdminUserId;
+    private Instant nextRunAt;
+    private Instant lastRunAt;
+    private boolean aiExtractionEnabled;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -118,6 +122,38 @@ public class SourceProviderDocument {
 
     public void setRetentionPolicy(Map<String, Object> retentionPolicy) {
         this.retentionPolicy = retentionPolicy;
+    }
+
+    public String getOwnerAdminUserId() {
+        return ownerAdminUserId;
+    }
+
+    public void setOwnerAdminUserId(String ownerAdminUserId) {
+        this.ownerAdminUserId = ownerAdminUserId;
+    }
+
+    public Instant getNextRunAt() {
+        return nextRunAt;
+    }
+
+    public void setNextRunAt(Instant nextRunAt) {
+        this.nextRunAt = nextRunAt;
+    }
+
+    public Instant getLastRunAt() {
+        return lastRunAt;
+    }
+
+    public void setLastRunAt(Instant lastRunAt) {
+        this.lastRunAt = lastRunAt;
+    }
+
+    public boolean isAiExtractionEnabled() {
+        return aiExtractionEnabled;
+    }
+
+    public void setAiExtractionEnabled(boolean aiExtractionEnabled) {
+        this.aiExtractionEnabled = aiExtractionEnabled;
     }
 
     public Instant getCreatedAt() {

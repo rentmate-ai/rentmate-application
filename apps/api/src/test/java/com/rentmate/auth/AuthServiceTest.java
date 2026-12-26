@@ -187,4 +187,25 @@ class AuthServiceTest {
         assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
         assertThat(user.getEmailVerifiedAt()).isNotNull();
     }
+
+    @Test
+    void bootstrapAdminEmailReceivesAdminRoleOnSignupAndLogin() {
+        authService.setAdminBootstrapEmails("admin@rentmate.com");
+        when(userRepository.existsByEmailIgnoreCase("admin@rentmate.com")).thenReturn(false);
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(refreshSessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(authTokenRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthTokenResponse resp =
+                authService.signup(
+                        new SignupRequest(
+                                "Admin@rentmate.com",
+                                "StrongPass#2026",
+                                "Admin User",
+                                "IN",
+                                "Hyderabad",
+                                Set.of(UserRole.SEEKER)));
+
+        assertThat(resp.user().roles()).contains(UserRole.ADMIN);
+    }
 }

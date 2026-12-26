@@ -3,13 +3,19 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AUTH_SESSION_EVENT, apiRequest, clearAuthSession, getStoredUser } from "@/lib/api";
+import {
+  AUTH_SESSION_EVENT,
+  apiRequest,
+  clearAuthSession,
+  getStoredUser,
+} from "@/lib/api";
 import type { AuthUserSummary } from "@/lib/types";
 
 const PRIMARY_LINKS = [
   { href: "/search", label: "Explore" },
   { href: "/replacements", label: "Flatmates" },
   { href: "/saved", label: "♥ Saved" },
+  { href: "/feedback", label: "Feedback" },
   { href: "/ai", label: "AI Copilot", accent: true },
 ];
 
@@ -119,6 +125,18 @@ export function Navbar() {
         </div>
 
         <div className="hidden items-center gap-3 md:flex">
+          {user && (user.roles?.includes("ADMIN") || user.roles?.includes("DATA_OPS")) && (
+            <Link
+              href="/admin"
+              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                pathname?.startsWith("/admin")
+                  ? "border-amber-500 bg-amber-500 text-white"
+                  : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+              }`}
+            >
+              🛡️ Admin Portal
+            </Link>
+          )}
           <Link
             href="/post"
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 active:scale-[0.99]"
@@ -161,6 +179,19 @@ export function Navbar() {
                         {link.label}
                       </Link>
                     ))}
+                    {(user.roles?.includes("ADMIN") || user.roles?.includes("DATA_OPS")) && (
+                      <Link
+                        href="/admin"
+                        onClick={() => setMenuOpen(false)}
+                        className={`block px-4 py-2 text-sm transition ${
+                          pathname?.startsWith("/admin")
+                            ? "bg-indigo-50 font-semibold text-indigo-700"
+                            : "font-semibold text-amber-700 hover:bg-amber-50"
+                        }`}
+                      >
+                        Admin Portal
+                      </Link>
+                    )}
                   </div>
                   <div className="border-t border-slate-100 pt-1">
                     <button
@@ -236,6 +267,15 @@ export function Navbar() {
                     {item.label}
                   </Link>
                 ))}
+                {(user.roles?.includes("ADMIN") || user.roles?.includes("DATA_OPS")) && (
+                  <Link
+                    href="/admin"
+                    onClick={() => setMobileOpen(false)}
+                    className="rounded-lg px-3 py-2 text-sm font-semibold text-amber-700 hover:bg-amber-50"
+                  >
+                    Admin Portal
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={handleLogout}

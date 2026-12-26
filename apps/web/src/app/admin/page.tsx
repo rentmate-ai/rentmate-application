@@ -1,99 +1,1446 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Navbar } from "@/components/Navbar";
-import { ApiClientError, apiRequest } from "@/lib/api";
+import { ApiClientError, apiRequest, formatMoneyMinor } from "@/lib/api";
+import type {
+  AdminIngestionRun,
+  AdminListingDetail,
+  AdminOverview,
+  AdminReviewDetail,
+  AdminSourceView,
+  AdminUserDetail,
+  AppFeedbackItem,
+  AppFeedbackListResponse,
+  AuditEventItem,
+} from "@/lib/types";
 
-interface AdminMetrics {
-  activeListingsTotal: number;
-  externalActiveListings: number;
-  pendingReviewCount: number;
-  openReportsCount: number;
-  registeredSourcesCount: number;
+type AdminTab =
+  | "USERS"
+  | "LISTINGS"
+  | "FETCH_JOBS"
+  | "REVIEWS"
+  | "APP_FEEDBACK"
+  | "REPORTS"
+  | "AUDIT";
+
+interface ReportItem {
+  id: string;
+  listingId?: string | null;
+  reason: string;
+  description?: string | null;
+  status: string;
+  createdAt: string;
 }
 
+const ALL_ROLES = ["SEEKER", "OWNER", "TENANT", "BROKER", "DATA_OPS", "ADMIN"] as const;
+
 export default function AdminDashboardPage() {
-  const [metrics, setMetrics] = useState<AdminMetrics | null>(null);
+  const [activeTab, setActiveTab] = useState<AdminTab>("USERS");
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [users, setUsers] = useState<AdminUserDetail[]>([]);
+  const [listings, setListings] = useState<AdminListingDetail[]>([]);
+  const [reviews, setReviews] = useState<AdminReviewDetail[]>([]);
+  const [appFeedback, setAppFeedback] = useState<AppFeedbackItem[]>([]);
+  const [sources, setSources] = useState<AdminSourceView[]>([]);
+  const [runs, setRuns] = useState<AdminIngestionRun[]>([]);
+  const [reports, setReports] = useState<ReportItem[]>([]);
+
+  const [jobName, setJobName] = useState("");
+  const [jobType, setJobType] = useState("PUBLIC_WEB_LLM");
+  const [jobUrl, setJobUrl] = useState("");
+  const [jobIntervalSec, setJobIntervalSec] = useState("3600");
+  const [jobAutoPublish, setJobAutoPublish] = useState(true);
+
+  const [pasteSourceName, setPasteSourceName] = useState("");
+  const [pasteSourceUrl, setPasteSourceUrl] = useState("");
+  const [pasteRawText, setPasteRawText] = useState("");
+  const [pasteAutoPublish, setPasteAutoPublish] = useState(true);
+  const [auditLogs, setAuditLogs] = useState<AuditEventItem[]>([]);
+
+  const [userSearch, setUserSearch] = useState("");
+  const [userStatusFilter, setUserStatusFilter] = useState("");
+  const [listingSearch, setListingSearch] = useState("");
+  const [listingStatusFilter, setListingStatusFilter] = useState("");
+
   const [error, setError] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const [blockTargetUser, setBlockTargetUser] = useState<AdminUserDetail | null>(null);
+  const [blockUserReason, setBlockUserReason] = useState("");
+  const [blockUserListings, setBlockUserListings] = useState(true);
+
+  const [blockTargetListing, setBlockTargetListing] = useState<AdminListingDetail | null>(null);
+  const [blockListingReason, setBlockListingReason] = useState("");
+
+  const loadOverview = useCallback(async () => {
+    const data = await apiRequest<AdminOverview>("/api/v1/admin/overview");
+    setOverview(data);
+  }, []);
+
+  const loadUsers = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (userSearch.trim()) params.set("q", userSearch.trim());
+    if (userStatusFilter) params.set("status", userStatusFilter);
+    const qs = params.toString();
+    const data = await apiRequest<AdminUserDetail[]>(
+      `/api/v1/admin/users${qs ? `?${qs}` : ""}`
+    );
+    setUsers(data);
+  }, [userSearch, userStatusFilter]);
+
+  const loadListings = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (listingSearch.trim()) params.set("q", listingSearch.trim());
+    if (listingStatusFilter) params.set("status", listingStatusFilter);
+    const qs = params.toString();
+    const data = await apiRequest<AdminListingDetail[]>(
+      `/api/v1/admin/listings${qs ? `?${qs}` : ""}`
+    );
+    setListings(data);
+  }, [listingSearch, listingStatusFilter]);
+
+  const loadReviews = useCallback(async () => {
+    const data = await apiRequest<AdminReviewDetail[]>("/api/v1/admin/reviews");
+    setReviews(data);
+  }, []);
+
+  const loadAppFeedback = useCallback(async () => {
+    const data = await apiRequest<AppFeedbackListResponse>("/api/v1/app-feedback");
+    setAppFeedback(data.items);
+  }, []);
+
+  const loadReports = useCallback(async () => {
+    const data = await apiRequest<ReportItem[]>("/api/v1/admin/reports");
+    setReports(data);
+  }, []);
+
+  const loadAuditLogs = useCallback(async () => {
+    const data = await apiRequest<AuditEventItem[]>("/api/v1/admin/audit-logs");
+    setAuditLogs(data);
+  }, []);
+
+  const loadFetchJobs = useCallback(async () => {
+    const [srcData, runData] = await Promise.all([
+      apiRequest<AdminSourceView[]>("/api/v1/admin/sources"),
+      apiRequest<AdminIngestionRun[]>("/api/v1/admin/ingestion-runs"),
+    ]);
+    setSources(srcData);
+    setRuns(runData);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    setError(null);
+    try {
+      await Promise.all([loadOverview(), loadUsers(), loadListings()]);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Admin access required. Sign in with an ADMIN account."
+      );
+    }
+  }, [loadOverview, loadUsers, loadListings]);
 
   useEffect(() => {
-    apiRequest<AdminMetrics>("/api/v1/admin/metrics")
-      .then(setMetrics)
-      .catch((err) =>
-        setError(
-          err instanceof ApiClientError
-            ? err.message
-            : "Admin or Data Ops role required to view console."
-        )
+    loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (error) return;
+    if (activeTab === "REVIEWS") {
+      loadReviews().catch(() => {});
+    } else if (activeTab === "APP_FEEDBACK") {
+      loadAppFeedback().catch(() => {});
+    } else if (activeTab === "FETCH_JOBS") {
+      loadFetchJobs().catch(() => {});
+    } else if (activeTab === "REPORTS") {
+      loadReports().catch(() => {});
+    } else if (activeTab === "AUDIT") {
+      loadAuditLogs().catch(() => {});
+    }
+  }, [activeTab, error, loadReviews, loadAppFeedback, loadFetchJobs, loadReports, loadAuditLogs]);
+
+  async function confirmBlockUser() {
+    if (!blockTargetUser) return;
+    setBusyId(blockTargetUser.id);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/users/${blockTargetUser.id}/block`, {
+        method: "POST",
+        body: JSON.stringify({
+          reason: blockUserReason.trim() || "Blocked by admin",
+          blockListings: blockUserListings,
+        }),
+      });
+      setActionMsg(`User ${blockTargetUser.email} has been blocked.`);
+      setBlockTargetUser(null);
+      setBlockUserReason("");
+      await Promise.all([loadOverview(), loadUsers(), loadListings()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not block user.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function unblockUser(user: AdminUserDetail) {
+    setBusyId(user.id);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/users/${user.id}/unblock`, { method: "POST" });
+      setActionMsg(`User ${user.email} is now active.`);
+      await Promise.all([loadOverview(), loadUsers()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not unblock user.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function toggleUserRole(user: AdminUserDetail, role: string) {
+    const hasRole = user.roles.includes(role);
+    const nextRoles = hasRole
+      ? user.roles.filter((r) => r !== role)
+      : [...user.roles, role];
+    if (nextRoles.length === 0) {
+      setActionMsg("User must keep at least one role.");
+      return;
+    }
+    setBusyId(user.id);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/users/${user.id}/roles`, {
+        method: "PATCH",
+        body: JSON.stringify({ roles: nextRoles }),
+      });
+      setActionMsg(`Updated roles for ${user.email}.`);
+      await loadUsers();
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not update roles.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function confirmBlockListing() {
+    if (!blockTargetListing) return;
+    setBusyId(blockTargetListing.id);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/listings/${blockTargetListing.id}/block`, {
+        method: "POST",
+        body: JSON.stringify({
+          reason: blockListingReason.trim() || "Blocked by admin",
+        }),
+      });
+      setActionMsg(`Post "${blockTargetListing.title}" has been blocked.`);
+      setBlockTargetListing(null);
+      setBlockListingReason("");
+      await Promise.all([loadOverview(), loadListings(), loadUsers()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not block post.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function unblockListing(listing: AdminListingDetail) {
+    setBusyId(listing.id);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/listings/${listing.id}/unblock`, {
+        method: "POST",
+        body: JSON.stringify({ reason: "Restored by admin" }),
+      });
+      setActionMsg(`Post "${listing.title}" restored to ACTIVE.`);
+      await Promise.all([loadOverview(), loadListings(), loadUsers()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not unblock post.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteListing(listing: AdminListingDetail) {
+    setBusyId(listing.id);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/listings/${listing.id}?reason=Removed+by+admin`, {
+        method: "DELETE",
+      });
+      setActionMsg(`Post "${listing.title}" permanently removed from listings.`);
+      await Promise.all([loadOverview(), loadListings(), loadUsers()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not remove post.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteReview(reviewId: string) {
+    setBusyId(reviewId);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/reviews/${reviewId}`, { method: "DELETE" });
+      setActionMsg("Review/comment removed.");
+      await Promise.all([loadOverview(), loadReviews()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not remove review.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteAppFeedback(feedbackId: string) {
+    setBusyId(feedbackId);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/app-feedback/${feedbackId}`, { method: "DELETE" });
+      setActionMsg("App feedback removed.");
+      await loadAppFeedback();
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not remove feedback.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function resolveReport(
+    reportId: string,
+    status: "RESOLVED_ACTIONED" | "RESOLVED_DISMISSED"
+  ) {
+    setBusyId(reportId);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/reports/${reportId}/resolve`, {
+        method: "POST",
+        body: JSON.stringify({ status, resolutionNote: "Resolved via Admin Portal" }),
+      });
+      setActionMsg(`Report marked ${status}.`);
+      await Promise.all([loadOverview(), loadReports()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not resolve report.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function createScheduledJob(e: React.FormEvent) {
+    e.preventDefault();
+    if (!jobName.trim() || !jobUrl.trim()) return;
+    setBusyId("create-job");
+    setActionMsg(null);
+    try {
+      const code = `JOB_${jobName
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, "_")
+        .slice(0, 24)}_${Date.now().toString().slice(-4)}`;
+      await apiRequest("/api/v1/admin/sources", {
+        method: "POST",
+        body: JSON.stringify({
+          providerCode: code,
+          displayName: jobName.trim(),
+          providerType: jobType,
+          targetSourceType: "PUBLIC_FEED",
+          feedUrl: jobUrl.trim(),
+          minimumIntervalSeconds: Number(jobIntervalSec) || 3600,
+          autoPublishConfidenceThreshold: jobAutoPublish ? 0.5 : 1.1,
+          enabled: true,
+        }),
+      });
+      setJobName("");
+      setJobUrl("");
+      setActionMsg("Scheduled fetch job created and enabled. It will fetch via LLM on schedule (or click Run Now).");
+      await Promise.all([loadOverview(), loadFetchJobs()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not schedule job.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function runJobNow(sourceId: string) {
+    setBusyId(sourceId);
+    setActionMsg(null);
+    try {
+      const run = await apiRequest<AdminIngestionRun>(`/api/v1/admin/sources/${sourceId}/runs`, {
+        method: "POST",
+      });
+      const errMsg =
+        run.errorSummary && typeof run.errorSummary.message === "string"
+          ? ` — ${run.errorSummary.message}`
+          : "";
+      setActionMsg(
+        `Job run ${run.status}: fetched ${run.recordsFetched}, created ${run.recordsCreated}, updated ${run.recordsUpdated}, skipped ${run.recordsSkipped}${errMsg}`
       );
-  }, []);
+      await Promise.all([loadOverview(), loadListings(), loadFetchJobs()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Job run failed.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function toggleJobEnabled(sourceId: string, currentlyEnabled: boolean) {
+    setBusyId(sourceId);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/sources/${sourceId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: !currentlyEnabled }),
+      });
+      setActionMsg(currentlyEnabled ? "Scheduled job paused." : "Scheduled job enabled.");
+      await loadFetchJobs();
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not update job.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function deleteJob(sourceId: string) {
+    setBusyId(sourceId);
+    setActionMsg(null);
+    try {
+      await apiRequest(`/api/v1/admin/sources/${sourceId}`, { method: "DELETE" });
+      setActionMsg("Scheduled job deleted.");
+      await Promise.all([loadOverview(), loadFetchJobs()]);
+    } catch (err) {
+      setActionMsg(err instanceof ApiClientError ? err.message : "Could not delete job.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function importPastedPosts(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pasteRawText.trim()) return;
+    setBusyId("paste-import");
+    setActionMsg(null);
+    try {
+      const run = await apiRequest<AdminIngestionRun>("/api/v1/admin/sources/import-from-text", {
+        method: "POST",
+        body: JSON.stringify({
+          rawText: pasteRawText.trim(),
+          sourceUrl: pasteSourceUrl.trim() || null,
+          sourceName: pasteSourceName.trim() || "External Community Post",
+          autoPublish: pasteAutoPublish,
+        }),
+      });
+      setPasteRawText("");
+      setActionMsg(
+        `LLM extracted ${run.recordsFetched} post(s): ${run.recordsCreated} created, ${run.recordsUpdated} updated, ${run.recordsSkipped} skipped (posted on behalf of Admin).`
+      );
+      await Promise.all([loadOverview(), loadListings(), loadFetchJobs()]);
+    } catch (err) {
+      setActionMsg(
+        err instanceof ApiClientError ? err.message : "LLM extraction import failed."
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />
-      <main className="mx-auto max-w-6xl px-6 py-10">
-        <h1 className="text-2xl font-bold text-slate-900">Admin &amp; Data Operations Console</h1>
-        {error && (
-          <div className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">{error}</div>
-        )}
+      <main className="mx-auto max-w-7xl px-6 py-8">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <span className="inline-block rounded-full bg-amber-100 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wide text-amber-800">
+              Admin Control Center
+            </span>
+            <h1 className="mt-2 text-2xl font-bold text-slate-900">
+              Platform Administration
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Inspect full account &amp; post details, block or restore users and posts, moderate reviews, and review audit logs.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/admin/listings"
+              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Moderation Queue
+            </Link>
+            <Link
+              href="/admin/reports"
+              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Reports Page
+            </Link>
+            <Link
+              href="/admin/sources"
+              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Data Ingestion
+            </Link>
+          </div>
+        </div>
 
-        {metrics && (
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Active Listings</p>
-              <p className="mt-1 text-2xl font-bold text-slate-900">{metrics.activeListingsTotal}</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Imported Active</p>
-              <p className="mt-1 text-2xl font-bold text-slate-900">{metrics.externalActiveListings}</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Review Queue</p>
-              <p className="mt-1 text-2xl font-bold text-amber-600">{metrics.pendingReviewCount}</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Open Reports</p>
-              <p className="mt-1 text-2xl font-bold text-red-600">{metrics.openReportsCount}</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Registered Sources</p>
-              <p className="mt-1 text-2xl font-bold text-indigo-600">{metrics.registeredSourcesCount}</p>
-            </div>
+        {error && (
+          <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-700">
+            <p className="font-semibold">{error}</p>
+            <p className="mt-1 text-xs text-red-600">
+              Configure <code className="font-mono">ADMIN_BOOTSTRAP_EMAILS</code> in{" "}
+              <code className="font-mono">.env</code> with your account email and log in again to receive ADMIN access.
+            </p>
           </div>
         )}
 
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Link
-            href="/admin/listings"
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs hover:border-indigo-300"
-          >
-            <h2 className="font-semibold text-slate-900">Listing Review Queue</h2>
-            <p className="mt-1 text-xs text-slate-500">Approve or reject flagged &amp; uncertain listings.</p>
-          </Link>
-          <Link
-            href="/admin/reports"
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs hover:border-indigo-300"
-          >
-            <h2 className="font-semibold text-slate-900">User Reports</h2>
-            <p className="mt-1 text-xs text-slate-500">Review scam, duplicate, and stale reports.</p>
-          </Link>
-          <Link
-            href="/admin/sources"
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs hover:border-indigo-300"
-          >
-            <h2 className="font-semibold text-slate-900">Source Connectors</h2>
-            <p className="mt-1 text-xs text-slate-500">Enable approved feeds and trigger runs.</p>
-          </Link>
-          <Link
-            href="/admin/ingestion-runs"
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs hover:border-indigo-300"
-          >
-            <h2 className="font-semibold text-slate-900">Ingestion Runs</h2>
-            <p className="mt-1 text-xs text-slate-500">Inspect fetch counts, errors, and rate limits.</p>
-          </Link>
-        </div>
+        {actionMsg && (
+          <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-medium text-indigo-800">
+            {actionMsg}
+          </div>
+        )}
+
+        {overview && (
+          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <StatCard label="Total Users" value={overview.totalUsers} sub={`${overview.activeUsers} active`} />
+            <StatCard
+              label="Blocked Users"
+              value={overview.blockedUsers}
+              tone={overview.blockedUsers > 0 ? "danger" : "neutral"}
+            />
+            <StatCard
+              label="Posts"
+              value={overview.totalListings}
+              sub={`${overview.activeListings} active · ${overview.blockedListings} blocked`}
+            />
+            <StatCard
+              label="Reports / Queue"
+              value={overview.openReports + overview.pendingReviewListings}
+              sub={`${overview.openReports} reports · ${overview.pendingReviewListings} pending`}
+            />
+            <StatCard
+              label="Reviews & Comments"
+              value={overview.totalReviews}
+              sub={`${overview.registeredSources} feeds`}
+            />
+          </div>
+        )}
+
+        {!error && (
+          <>
+            <div className="mt-6 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+              {(
+                [
+                  { id: "USERS", label: `Users (${users.length})` },
+                  { id: "LISTINGS", label: `All Posts (${listings.length})` },
+                  { id: "FETCH_JOBS", label: "External Fetch Jobs (LLM)" },
+                  { id: "REVIEWS", label: "Listing Reviews" },
+                  { id: "APP_FEEDBACK", label: "App Feedback" },
+                  { id: "REPORTS", label: "Open Reports" },
+                  { id: "AUDIT", label: "Audit Logs" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                    activeTab === tab.id
+                      ? "bg-slate-900 text-white"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {activeTab === "USERS" && (
+              <section className="mt-5 space-y-4">
+                <div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+                  <input
+                    type="text"
+                    placeholder="Search user by name, email, city, or phone..."
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    className="min-w-[240px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                  />
+                  <select
+                    aria-label="Filter user status"
+                    value={userStatusFilter}
+                    onChange={(e) => setUserStatusFilter(e.target.value)}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="SUSPENDED">Blocked (Suspended)</option>
+                    <option value="PENDING_VERIFICATION">Pending Verification</option>
+                    <option value="DELETED">Deleted</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => loadUsers()}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    Apply Filter
+                  </button>
+                </div>
+
+                {blockTargetUser && (
+                  <div className="rounded-2xl border-2 border-red-300 bg-red-50 p-5">
+                    <h3 className="text-sm font-bold text-red-900">
+                      Block User: {blockTargetUser.displayName} ({blockTargetUser.email})
+                    </h3>
+                    <p className="mt-1 text-xs text-red-700">
+                      This immediately suspends the account and revokes all active login sessions.
+                    </p>
+                    <div className="mt-3 space-y-3">
+                      <input
+                        type="text"
+                        placeholder="Reason for blocking (shown in audit log)..."
+                        value={blockUserReason}
+                        onChange={(e) => setBlockUserReason(e.target.value)}
+                        className="w-full rounded-xl border border-red-200 bg-white px-3 py-2 text-xs"
+                      />
+                      <label className="flex items-center gap-2 text-xs font-medium text-red-900">
+                        <input
+                          type="checkbox"
+                          checked={blockUserListings}
+                          onChange={(e) => setBlockUserListings(e.target.checked)}
+                        />
+                        Also block/hide all posts created by this user
+                      </label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busyId === blockTargetUser.id}
+                          onClick={confirmBlockUser}
+                          className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          Confirm Block User
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBlockTargetUser(null);
+                            setBlockUserReason("");
+                          }}
+                          className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  {users.length === 0 ? (
+                    <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+                      No matching users found.
+                    </p>
+                  ) : (
+                    users.map((u) => {
+                      const isBlocked = u.status === "SUSPENDED" || u.status === "DELETED";
+                      return (
+                        <div
+                          key={u.id}
+                          className="rounded-2xl border border-slate-200 bg-white p-5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-base font-bold text-slate-900">
+                                  {u.displayName}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                    u.status === "ACTIVE"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : isBlocked
+                                        ? "bg-red-100 text-red-800"
+                                        : "bg-slate-100 text-slate-700"
+                                  }`}
+                                >
+                                  {u.status}
+                                </span>
+                                {u.roles.map((r) => (
+                                  <span
+                                    key={r}
+                                    className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+                                  >
+                                    {r}
+                                  </span>
+                                ))}
+                              </div>
+                              <p className="text-xs text-slate-600">
+                                Email: <span className="font-medium text-slate-800">{u.email}</span>
+                                {u.phoneE164 ? ` · Phone: ${u.phoneE164}` : ""}
+                                {u.city ? ` · City: ${u.city}` : ""} ({u.countryCode})
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                ID: <code className="font-mono">{u.id}</code> · Joined{" "}
+                                {new Date(u.createdAt).toLocaleDateString()}
+                                {u.lastLoginAt
+                                  ? ` · Last login ${new Date(u.lastLoginAt).toLocaleDateString()}`
+                                  : " · Never logged in"}
+                              </p>
+                              <div className="flex flex-wrap gap-3 pt-1 text-xs text-slate-600">
+                                <span>
+                                  Posts: <strong>{u.listingsCount}</strong> ({u.activeListingsCount} active)
+                                </span>
+                                <span>
+                                  Reports on posts: <strong>{u.reportsAgainstCount}</strong>
+                                </span>
+                                <span>
+                                  Email verified: <strong>{u.emailVerified ? "Yes" : "No"}</strong>
+                                </span>
+                              </div>
+                              {isBlocked && u.blockedReason && (
+                                <p className="mt-1 rounded-lg bg-red-50 px-2.5 py-1 text-xs text-red-700">
+                                  Block reason: {u.blockedReason}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-col items-end gap-2">
+                              <div className="flex flex-wrap gap-2">
+                                {isBlocked ? (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === u.id}
+                                    onClick={() => unblockUser(u)}
+                                    className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    Unblock User
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busyId === u.id}
+                                    onClick={() => {
+                                      setBlockTargetUser(u);
+                                      setBlockUserReason("");
+                                      setBlockUserListings(true);
+                                    }}
+                                    className="rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                                  >
+                                    Block User
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[11px] text-slate-400">Roles:</span>
+                                {ALL_ROLES.map((role) => {
+                                  const active = u.roles.includes(role);
+                                  return (
+                                    <button
+                                      key={role}
+                                      type="button"
+                                      disabled={busyId === u.id}
+                                      onClick={() => toggleUserRole(u, role)}
+                                      className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
+                                        active
+                                          ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                                          : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                                      }`}
+                                    >
+                                      {active ? `✓ ${role}` : `+ ${role}`}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+            )}
+
+            {activeTab === "LISTINGS" && (
+              <section className="mt-5 space-y-4">
+                <div className="flex flex-wrap gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+                  <input
+                    type="text"
+                    placeholder="Search post by title, city, locality, or ID..."
+                    value={listingSearch}
+                    onChange={(e) => setListingSearch(e.target.value)}
+                    className="min-w-[240px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                  />
+                  <select
+                    aria-label="Filter listing status"
+                    value={listingStatusFilter}
+                    onChange={(e) => setListingStatusFilter(e.target.value)}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="PENDING_REVIEW">Pending Review</option>
+                    <option value="REJECTED">Blocked / Rejected</option>
+                    <option value="RENTED">Occupied (Rented)</option>
+                    <option value="PAUSED">Paused</option>
+                    <option value="REMOVED">Removed</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => loadListings()}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    Apply Filter
+                  </button>
+                </div>
+
+                {blockTargetListing && (
+                  <div className="rounded-2xl border-2 border-red-300 bg-red-50 p-5">
+                    <h3 className="text-sm font-bold text-red-900">
+                      Block Post: {blockTargetListing.title}
+                    </h3>
+                    <p className="mt-1 text-xs text-red-700">
+                      This immediately hides the listing from public search and recommendations.
+                    </p>
+                    <div className="mt-3 space-y-3">
+                      <input
+                        type="text"
+                        placeholder="Reason for blocking post..."
+                        value={blockListingReason}
+                        onChange={(e) => setBlockListingReason(e.target.value)}
+                        className="w-full rounded-xl border border-red-200 bg-white px-3 py-2 text-xs"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busyId === blockTargetListing.id}
+                          onClick={confirmBlockListing}
+                          className="rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          Confirm Block Post
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBlockTargetListing(null);
+                            setBlockListingReason("");
+                          }}
+                          className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  {listings.length === 0 ? (
+                    <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+                      No matching posts found.
+                    </p>
+                  ) : (
+                    listings.map((item) => {
+                      const isBlocked =
+                        item.status === "REJECTED" ||
+                        item.status === "REMOVED" ||
+                        item.moderationStatus === "REJECTED";
+                      const ownerRecord = users.find((u) => u.id === item.ownerUserId);
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-2xl border border-slate-200 bg-white p-5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-4">
+                            <div className="flex gap-4">
+                              {item.primaryImageUrl ? (
+                                <img
+                                  src={item.primaryImageUrl}
+                                  alt={item.title}
+                                  className="h-16 w-20 rounded-xl object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-16 w-20 items-center justify-center rounded-xl bg-slate-100 text-[10px] font-semibold text-slate-400">
+                                  No photo
+                                </div>
+                              )}
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Link
+                                    href={`/listings/${item.id}`}
+                                    className="text-base font-bold text-slate-900 hover:text-indigo-600 hover:underline"
+                                  >
+                                    {item.title}
+                                  </Link>
+                                  <span
+                                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                      item.status === "ACTIVE"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : isBlocked
+                                          ? "bg-red-100 text-red-800"
+                                          : "bg-amber-100 text-amber-800"
+                                    }`}
+                                  >
+                                    {item.status}
+                                  </span>
+                                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                                    {item.listingType} · {item.sourceType}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600">
+                                  {item.localityName ? `${item.localityName}, ` : ""}
+                                  {item.cityName ?? "Unknown city"} ·{" "}
+                                  <strong>{formatMoneyMinor(item.rentMinor, item.currency)}</strong>
+                                </p>
+                                <p className="text-xs text-slate-600">
+                                  Poster: <strong>{item.ownerDisplayName}</strong>
+                                  {item.ownerEmail ? ` (${item.ownerEmail})` : ""}
+                                  {item.ownerStatus ? ` [${item.ownerStatus}]` : ""}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  ID: <code className="font-mono">{item.id}</code> · Reports:{" "}
+                                  <strong>{item.reportCount}</strong> · Reviews:{" "}
+                                  <strong>{item.reviewCount}</strong> · Created{" "}
+                                  {new Date(item.createdAt).toLocaleDateString()}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-2">
+                              <Link
+                                href={`/listings/${item.id}`}
+                                className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                View
+                              </Link>
+                              {isBlocked ? (
+                                <button
+                                  type="button"
+                                  disabled={busyId === item.id}
+                                  onClick={() => unblockListing(item)}
+                                  className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                  Unblock / Activate
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyId === item.id}
+                                  onClick={() => {
+                                    setBlockTargetListing(item);
+                                    setBlockListingReason("");
+                                  }}
+                                  className="rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                                >
+                                  Block Post
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={busyId === item.id}
+                                onClick={() => deleteListing(item)}
+                                className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                              >
+                                Remove
+                              </button>
+                              {ownerRecord && ownerRecord.status === "ACTIVE" && (
+                                <button
+                                  type="button"
+                                  disabled={busyId === ownerRecord.id}
+                                  onClick={() => {
+                                    setBlockTargetUser(ownerRecord);
+                                    setActiveTab("USERS");
+                                  }}
+                                  className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                                >
+                                  Block Owner
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+            )}
+
+            {activeTab === "REVIEWS" && (
+              <section className="mt-5 space-y-3">
+                {reviews.length === 0 ? (
+                  <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+                    No reviews or comments submitted yet.
+                  </p>
+                ) : (
+                  reviews.map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            {rev.authorDisplayName}
+                          </span>
+                          {rev.rating !== null && rev.rating !== undefined && (
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                              ★ {rev.rating}/5
+                            </span>
+                          )}
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {rev.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          On post:{" "}
+                          <Link
+                            href={`/listings/${rev.listingId}`}
+                            className="font-semibold text-indigo-600 hover:underline"
+                          >
+                            {rev.listingTitle}
+                          </Link>{" "}
+                          · {new Date(rev.createdAt).toLocaleString()}
+                        </p>
+                        <p className="pt-1 text-sm text-slate-800">{rev.comment}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === rev.id}
+                        onClick={() => deleteReview(rev.id)}
+                        className="rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))
+                )}
+              </section>
+            )}
+
+            {activeTab === "APP_FEEDBACK" && (
+              <section className="mt-5 space-y-3">
+                {appFeedback.length === 0 ? (
+                  <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+                    No RentMate app feedback submitted yet.
+                  </p>
+                ) : (
+                  appFeedback.map((fb) => (
+                    <div
+                      key={fb.id}
+                      className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            {fb.authorDisplayName}
+                          </span>
+                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            {fb.category}
+                          </span>
+                          {fb.rating !== null && fb.rating !== undefined && (
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                              ★ {fb.rating}/5
+                            </span>
+                          )}
+                        </div>
+                        {fb.title && (
+                          <p className="text-sm font-semibold text-slate-900">{fb.title}</p>
+                        )}
+                        <p className="text-sm text-slate-700">{fb.comment}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {new Date(fb.createdAt).toLocaleString()}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === fb.id}
+                        onClick={() => deleteAppFeedback(fb.id)}
+                        className="rounded-xl bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))
+                )}
+              </section>
+            )}
+
+            {activeTab === "REPORTS" && (
+              <section className="mt-5 space-y-3">
+                {reports.length === 0 ? (
+                  <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+                    No open reports.
+                  </p>
+                ) : (
+                  reports.map((rep) => (
+                    <div
+                      key={rep.id}
+                      className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5"
+                    >
+                      <div>
+                        <p className="text-sm font-bold text-slate-900">
+                          {rep.reason} ·{" "}
+                          <span className="text-xs font-normal text-slate-500">
+                            {new Date(rep.createdAt).toLocaleString()}
+                          </span>
+                        </p>
+                        {rep.description && (
+                          <p className="mt-1 text-xs text-slate-600">{rep.description}</p>
+                        )}
+                        {rep.listingId && (
+                          <Link
+                            href={`/listings/${rep.listingId}`}
+                            className="mt-1 inline-block text-xs font-semibold text-indigo-600 hover:underline"
+                          >
+                            Inspect Reported Post →
+                          </Link>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busyId === rep.id}
+                          onClick={() => resolveReport(rep.id, "RESOLVED_ACTIONED")}
+                          className="rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white"
+                        >
+                          Action &amp; Resolve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === rep.id}
+                          onClick={() => resolveReport(rep.id, "RESOLVED_DISMISSED")}
+                          className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </section>
+            )}
+
+            {activeTab === "AUDIT" && (
+              <section className="mt-5 space-y-2">
+                {auditLogs.length === 0 ? (
+                  <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+                    No audit events logged yet.
+                  </p>
+                ) : (
+                  auditLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">{log.action}</span>
+                        <span className="text-slate-400">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-600">
+                        Resource: {log.resourceType} ({log.resourceId ?? "n/a"}) · Actor:{" "}
+                        <code className="font-mono">{log.actorUserId ?? "system"}</code>
+                      </p>
+                    </div>
+                  ))
+                )}
+              </section>
+            )}
+
+            {activeTab === "FETCH_JOBS" && (
+              <section className="mt-5 space-y-6">
+                <div className="grid gap-6 lg:grid-cols-2">
+                  <form
+                    onSubmit={createScheduledJob}
+                    className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"
+                  >
+                    <h2 className="text-base font-bold text-slate-900">
+                      Schedule Public Website / Facebook Post Fetch Job (LLM)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Fetches publicly accessible URLs on schedule, extracts rental posts + contact details via LLM, links to the original post, and publishes on behalf of Admin. Pages behind a login wall or CAPTCHA must be imported via the text box on the right.
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">
+                          Job Name
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. Hyderabad Public Flatmates Board"
+                          value={jobName}
+                          onChange={(e) => setJobName(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">
+                          Source / Fetcher Type
+                        </label>
+                        <select
+                          aria-label="Fetch source type"
+                          value={jobType}
+                          onChange={(e) => setJobType(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                        >
+                          <option value="PUBLIC_WEB_LLM">Any Public Website (LLM Fetch)</option>
+                          <option value="FACEBOOK_PUBLIC_LLM">Facebook Public Page / Group (LLM)</option>
+                          <option value="RSS_FEED">Public RSS / Atom Feed</option>
+                          <option value="PARTNER_API">JSON Feed Endpoint</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Public Page or Feed URL
+                      </label>
+                      <input
+                        type="url"
+                        required
+                        placeholder="https://..."
+                        value={jobUrl}
+                        onChange={(e) => setJobUrl(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <select
+                        aria-label="Schedule interval"
+                        value={jobIntervalSec}
+                        onChange={(e) => setJobIntervalSec(e.target.value)}
+                        className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      >
+                        <option value="900">Every 15 minutes</option>
+                        <option value="3600">Every 1 hour</option>
+                        <option value="21600">Every 6 hours</option>
+                        <option value="86400">Daily (24 hours)</option>
+                      </select>
+                      <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={jobAutoPublish}
+                          onChange={(e) => setJobAutoPublish(e.target.checked)}
+                        />
+                        Auto-publish extracted posts as ACTIVE
+                      </label>
+                      <button
+                        type="submit"
+                        disabled={busyId === "create-job"}
+                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {busyId === "create-job" ? "Scheduling..." : "Create & Schedule Job"}
+                      </button>
+                    </div>
+                  </form>
+
+                  <form
+                    onSubmit={importPastedPosts}
+                    className="space-y-3 rounded-2xl border border-indigo-200 bg-white p-5"
+                  >
+                    <h2 className="text-base font-bold text-slate-900">
+                      Instant LLM Import from Pasted Facebook / External Posts
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Paste one or multiple posts copied from Facebook groups or websites (separate multiple posts with <code className="font-mono">---</code>). LLM extracts rent, location, contact phone/WhatsApp/email, and links to the original post on behalf of Admin.
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        placeholder="Source label (e.g. Flats & Flatmates Hyderabad FB)"
+                        value={pasteSourceName}
+                        onChange={(e) => setPasteSourceName(e.target.value)}
+                        className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                      <input
+                        type="url"
+                        placeholder="Original external / Facebook post link (https://...)"
+                        value={pasteSourceUrl}
+                        onChange={(e) => setPasteSourceUrl(e.target.value)}
+                        className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <textarea
+                      rows={5}
+                      required
+                      placeholder="Paste public rental / flatmate post text here (including contact number, WhatsApp, or email)..."
+                      value={pasteRawText}
+                      onChange={(e) => setPasteRawText(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={pasteAutoPublish}
+                          onChange={(e) => setPasteAutoPublish(e.target.checked)}
+                        />
+                        Publish immediately on behalf of Admin
+                      </label>
+                      <button
+                        type="submit"
+                        disabled={busyId === "paste-import"}
+                        className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        {busyId === "paste-import"
+                          ? "Extracting with LLM..."
+                          : "Extract with LLM & Post"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                <div className="space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Scheduled External Fetch Jobs ({sources.length})
+                  </h3>
+                  {sources.length === 0 ? (
+                    <p className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+                      No external fetch jobs scheduled yet.
+                    </p>
+                  ) : (
+                    sources.map(({ provider, connection }) => (
+                      <div
+                        key={provider.id}
+                        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-slate-900">
+                              {provider.displayName}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                provider.enabled
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {provider.enabled ? "SCHEDULED" : "PAUSED"}
+                            </span>
+                            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                              {provider.providerType}
+                            </span>
+                            {connection && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600">
+                                {connection.status}
+                                {connection.lastErrorCode ? ` (${connection.lastErrorCode})` : ""}
+                              </span>
+                            )}
+                          </div>
+                          {provider.feedUrl && (
+                            <p className="max-w-xl truncate text-xs text-indigo-600">
+                              {provider.feedUrl}
+                            </p>
+                          )}
+                          <p className="text-[11px] text-slate-500">
+                            Interval: every {Math.round(provider.minimumIntervalSeconds / 60)} min
+                            {provider.lastRunAt
+                              ? ` · Last run: ${new Date(provider.lastRunAt).toLocaleString()}`
+                              : ""}
+                            {provider.nextRunAt
+                              ? ` · Next: ${new Date(provider.nextRunAt).toLocaleString()}`
+                              : ""}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs font-semibold">
+                          <button
+                            type="button"
+                            disabled={busyId === provider.id}
+                            onClick={() => runJobNow(provider.id)}
+                            className="rounded-xl bg-indigo-600 px-3 py-1.5 text-white hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            Run Now (LLM)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === provider.id}
+                            onClick={() => toggleJobEnabled(provider.id, provider.enabled)}
+                            className="rounded-xl border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50"
+                          >
+                            {provider.enabled ? "Pause" : "Resume"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyId === provider.id}
+                            onClick={() => deleteJob(provider.id)}
+                            className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-red-700 hover:bg-red-100"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {runs.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-bold text-slate-900">Recent Fetch Runs</h3>
+                    {runs.slice(0, 10).map((run) => (
+                      <div
+                        key={run.id}
+                        className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-slate-900">
+                            {run.providerCode} · {run.status}
+                          </span>
+                          <span className="text-slate-400">
+                            {new Date(run.startedAt).toLocaleString()}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-slate-600">
+                          Fetched: {run.recordsFetched} · Created: {run.recordsCreated} · Updated:{" "}
+                          {run.recordsUpdated} · Skipped: {run.recordsSkipped} · Failed:{" "}
+                          {run.recordsFailed}
+                        </p>
+                        {run.errorSummary && typeof run.errorSummary.message === "string" && (
+                          <p className="mt-1 text-red-600">{run.errorSummary.message}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </>
+        )}
       </main>
+    </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  sub,
+  tone = "neutral",
+}: {
+  label: string;
+  value: number;
+  sub?: string;
+  tone?: "neutral" | "danger";
+}) {
+  return (
+    <div
+      className={`rounded-2xl border p-4 ${
+        tone === "danger"
+          ? "border-red-200 bg-red-50"
+          : "border-slate-200 bg-white"
+      }`}
+    >
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        {label}
+      </p>
+      <p
+        className={`mt-1 text-2xl font-extrabold ${
+          tone === "danger" ? "text-red-700" : "text-slate-900"
+        }`}
+      >
+        {value}
+      </p>
+      {sub && <p className="mt-0.5 text-[11px] text-slate-500">{sub}</p>}
     </div>
   );
 }

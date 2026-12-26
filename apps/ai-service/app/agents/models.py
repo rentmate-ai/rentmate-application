@@ -131,3 +131,42 @@ class NearbyPlaceSuggestion(BaseModel):
     suggestedRadiusKm: float = 5.0
     fallbackUsed: bool = False
     modelUsed: str = "deterministic-fallback"
+
+
+class ExtractedExternalPost(BaseModel):
+    title: str
+    description: str
+    listingType: ListingType = "PRIVATE_ROOM"
+    propertyType: PropertyType = "APARTMENT"
+    cityName: Optional[str] = None
+    localityName: Optional[str] = None
+    stateName: Optional[str] = None
+    rentMajor: Optional[int] = Field(default=None, ge=0)
+    depositMajor: Optional[int] = Field(default=None, ge=0)
+    setupCostMajor: Optional[int] = Field(default=None, ge=0)
+    maintenanceMonthlyMajor: Optional[int] = Field(default=None, ge=0)
+    maidAvailable: Optional[bool] = None
+    maidCostMonthlyMajor: Optional[int] = Field(default=None, ge=0)
+    cookAvailable: Optional[bool] = None
+    cookCostMonthlyMajor: Optional[int] = Field(default=None, ge=0)
+    bhk: Optional[str] = None
+    furnishing: FurnishingType = "SEMI_FURNISHED"
+    occupancyType: OccupancyType = "ANY"
+    tenantPreference: Optional[TenantPreferenceType] = None
+    amenities: list[str] = Field(default_factory=list)
+    houseRules: list[str] = Field(default_factory=list)
+    availableFrom: Optional[str] = None
+    externalPostUrl: Optional[str] = None
+    contactPhone: Optional[str] = None
+    contactWhatsapp: Optional[str] = None
+    contactEmail: Optional[str] = None
+    contactName: Optional[str] = None
+    contactHandle: Optional[str] = None
+    otherContactInfo: Optional[str] = None
+    confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+
+
+class ExternalPostsExtractionResult(BaseModel):
+    posts: list[ExtractedExternalPost] = Field(default_factory=list)
+    fallbackUsed: bool = False
+    modelUsed: str = "deterministic-fallback"

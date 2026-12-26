@@ -89,8 +89,8 @@ public class IngestionOrchestratorService {
         this.schedulerEnabled = schedulerEnabled;
     }
 
-    /** Hourly scheduler across enabled approved providers respecting minimumIntervalSeconds. */
-    @Scheduled(cron = "0 0 * * * *")
+    /** Periodic scheduler across enabled providers respecting nextRunAt and minimumIntervalSeconds. */
+    @Scheduled(fixedDelay = 60000)
     public void scheduledHourlyIngestion() {
         if (!schedulerEnabled) {
             return;
@@ -100,17 +100,24 @@ public class IngestionOrchestratorService {
             if (!provider.isEnabled()) {
                 continue;
             }
+            if (provider.getNextRunAt() != null && provider.getNextRunAt().isAfter(now)) {
+                continue;
+            }
             SourceConnectionDocument conn =
                     connectionRepository.findByProviderId(provider.getId()).orElse(null);
             if (conn != null
                     && conn.getLastSuccessAt() != null
                     && conn.getLastSuccessAt()
-                            .plusSeconds(Math.max(provider.getMinimumIntervalSeconds(), 300))
+                            .plusSeconds(Math.max(provider.getMinimumIntervalSeconds(), 60))
                             .isAfter(now)) {
                 continue;
             }
             try {
-                triggerRun(provider.getId(), "scheduler", null);
+                String actorId =
+                        provider.getOwnerAdminUserId() != null
+                                ? provider.getOwnerAdminUserId()
+                                : "scheduler";
+                triggerRun(provider.getId(), actorId, null);
             } catch (Exception ex) {
                 log.warn("Scheduled ingestion failed for provider={}: {}", provider.getProviderCode(), ex.getMessage());
             }
@@ -205,7 +212,7 @@ public class IngestionOrchestratorService {
                             connector != null
                                     ? connector.normalize(record, provider)
                                     : normalizationService.normalize(record, provider);
-                    RecordProcessOutcome outcome = processNormalizedRecord(provider, norm);
+                    RecordProcessOutcome outcome = processNormalizedRecord(provider, norm, record);
                     switch (outcome) {
                         case CREATED -> created++;
                         case UPDATED -> updated++;
@@ -217,13 +224,20 @@ public class IngestionOrchestratorService {
                 }
             }
 
+            Instant finishedAt = Instant.now();
             run.setRecordsFetched(batch.records().size());
             run.setRecordsCreated(created);
             run.setRecordsUpdated(updated);
             run.setRecordsSkipped(skipped);
             run.setRecordsFailed(failed);
             run.setStatus("COMPLETED");
-            run.setFinishedAt(Instant.now());
+            run.setFinishedAt(finishedAt);
+
+            provider.setLastRunAt(finishedAt);
+            provider.setNextRunAt(
+                    finishedAt.plusSeconds(Math.max(provider.getMinimumIntervalSeconds(), 60)));
+            provider.setUpdatedAt(finishedAt);
+            providerRepository.save(provider);
 
             connection.setStatus("HEALTHY");
             connection.setConsecutiveFailures(0);
@@ -254,6 +268,11 @@ public class IngestionOrchestratorService {
 
     RecordProcessOutcome processNormalizedRecord(
             SourceProviderDocument provider, NormalizedExternalListing norm) {
+        return processNormalizedRecord(provider, norm, null);
+    }
+
+    RecordProcessOutcome processNormalizedRecord(
+            SourceProviderDocument provider, NormalizedExternalListing norm, SourceRecord sourceRecord) {
         String textFingerprint = normalizationService.computeTextFingerprint(norm);
         DedupeDecision decision =
                 deduplicationService.evaluate(provider.getId(), norm, textFingerprint);
@@ -278,6 +297,9 @@ public class IngestionOrchestratorService {
                         .ifPresent(
                                 listing -> {
                                     listing.setLastSeenAt(now);
+                                    if (norm.attribution() != null) {
+                                        listing.setSourceAttribution(norm.attribution());
+                                    }
                                     if (!payloadUnchanged) {
                                         listing.setTitle(norm.title());
                                         listing.setRentMinor(norm.rentMinor());
@@ -323,7 +345,7 @@ public class IngestionOrchestratorService {
         ListingDocument listing = new ListingDocument();
         listing.setId(UUID.randomUUID().toString());
         listing.setPropertyId(prop.getId());
-        listing.setOwnerUserId(null);
+        listing.setOwnerUserId(provider.getOwnerAdminUserId());
         listing.setListingType(norm.listingType());
         listing.setTitle(norm.title());
         listing.setDescription(norm.description());
@@ -339,9 +361,55 @@ public class IngestionOrchestratorService {
         listing.setAvailableFrom(norm.availableFrom());
         listing.setFurnishing(norm.furnishing());
         listing.setAmenities(norm.amenities());
-        listing.setHouseRules(List.of());
-        listing.setRegionalAttributes(Map.of());
-        listing.setContactVisibility(ContactVisibility.INQUIRY_ONLY);
+
+        Map<String, Object> regionalAttrs = new java.util.LinkedHashMap<>();
+        List<String> houseRules = List.of();
+        ContactVisibility contactVis = ContactVisibility.INQUIRY_ONLY;
+        if (sourceRecord != null && sourceRecord.rawMetadata() != null) {
+            Map<String, Object> meta = sourceRecord.rawMetadata();
+            if (meta.get("depositMinor") instanceof Number n) {
+                listing.setDepositMinor(n.longValue());
+                listing.setDepositCurrency(norm.currency());
+            }
+            if (meta.get("houseRules") instanceof List<?> rawRules) {
+                houseRules = rawRules.stream().map(String::valueOf).toList();
+            }
+            for (String k :
+                    List.of(
+                            "bhk",
+                            "setupCostMajor",
+                            "maintenanceMonthlyMajor",
+                            "maidAvailable",
+                            "maidCostMonthlyMajor",
+                            "cookAvailable",
+                            "cookCostMonthlyMajor",
+                            "tenantPreference",
+                            "externalPostUrl")) {
+                if (meta.get(k) != null) {
+                    regionalAttrs.put(k, meta.get(k));
+                }
+            }
+            Map<String, Object> extContact = new java.util.LinkedHashMap<>();
+            for (String ck :
+                    List.of(
+                            "contactPhone",
+                            "contactWhatsapp",
+                            "contactEmail",
+                            "contactName",
+                            "contactHandle",
+                            "otherContactInfo")) {
+                if (meta.get(ck) != null) {
+                    extContact.put(ck, meta.get(ck));
+                }
+            }
+            if (!extContact.isEmpty()) {
+                regionalAttrs.put("externalContact", extContact);
+                contactVis = ContactVisibility.AUTHENTICATED_USERS;
+            }
+        }
+        listing.setHouseRules(houseRules);
+        listing.setRegionalAttributes(regionalAttrs);
+        listing.setContactVisibility(contactVis);
         listing.setLocationSnapshot(
                 new LocationSnapshot(
                         norm.countryCode(),

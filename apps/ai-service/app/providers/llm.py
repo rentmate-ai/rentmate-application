@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Any, Optional
 
 import httpx
@@ -22,6 +23,8 @@ from app.agents.listing_draft_extractor import (
 )
 from app.agents.models import (
     AlertDraftSuggestion,
+    ExtractedExternalPost,
+    ExternalPostsExtractionResult,
     FilterExtractionResult,
     ListingDraftSuggestion,
     NearbyPlaceSuggestion,
@@ -465,6 +468,82 @@ class LLMService:
             return await self._openai_chat(system_prompt, user_prompt, json_mode=False)
         return await self._gemini_chat(system_prompt, user_prompt, json_mode=False)
 
+    async def extract_external_posts(
+        self,
+        raw_text: str,
+        source_url: Optional[str] = None,
+        source_name: Optional[str] = None,
+    ) -> ExternalPostsExtractionResult:
+        """Extracts one or more rental/flatmate postings plus external links and contact info."""
+        # Preserve public phone numbers and emails from external posts; only strip null bytes.
+        clean_text = (raw_text or "").replace("\x00", "").strip()[:24000]
+        fallback_posts = _extract_external_posts_deterministic(clean_text, source_url, source_name)
+
+        if self.has_live_key():
+            system_prompt = (
+                "You extract rental, flatmate, room, and flat replacement postings from public web page text "
+                "or social posts (e.g. Facebook groups, community boards, classifieds). "
+                "Return ONLY valid JSON: {\"posts\": [...]}. Each item in \"posts\" must have: "
+                "title, description, listingType (ENTIRE_PROPERTY|PRIVATE_ROOM|SHARED_ROOM|REPLACEMENT|ROOMMATE_WANTED), "
+                "propertyType (APARTMENT|HOUSE|STUDIO|OTHER), cityName, localityName, stateName, "
+                "rentMajor (integer INR per month), depositMajor, setupCostMajor, maintenanceMonthlyMajor, "
+                "maidAvailable (bool/null), maidCostMonthlyMajor, cookAvailable (bool/null), cookCostMonthlyMajor, "
+                "bhk (e.g. '3BHK', '3.5 BHK'), furnishing (FURNISHED|SEMI_FURNISHED|UNFURNISHED), "
+                "occupancyType (SINGLE|DOUBLE|TRIPLE|ANY), tenantPreference (ANY|MALE|FEMALE|BACHELORS|FAMILY), "
+                "amenities (subset of WIFI,AC,POWER_BACKUP,PARKING,LIFT,SECURITY,ATTACHED_BATHROOM,BALCONY,WASHING_MACHINE,FRIDGE,GYM,SWIMMING_POOL), "
+                "houseRules (array of short strings), availableFrom (YYYY-MM-DD or null), "
+                "externalPostUrl (human-clickable post/listing URL if present in text, NEVER graph.facebook.com, oEmbed, CDN, CSS/JS, or login URLs; otherwise null), "
+                "contactPhone, contactWhatsapp, contactEmail, contactName, contactHandle, otherContactInfo, confidence (0.0-1.0). "
+                "IMPORTANT: ONLY extract concrete rental/flatmate/room postings with actual property or rent/location details. Ignore group bios, website headers, 'About this group' descriptions, and menus; return {\"posts\": []} if no real listings are present. "
+                "Extract every contact detail present (phone, WhatsApp, email, Instagram/Telegram/Facebook handle or DM instruction). Never invent contact info or URLs."
+            )
+            payload = {
+                "sourceUrl": source_url,
+                "sourceName": source_name,
+                "content": clean_text[:18000],
+            }
+            try:
+                raw_json = await self._call_json_completion(system_prompt, json.dumps(payload))
+                cleaned = raw_json.strip()
+                if cleaned.startswith("```"):
+                    cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                parsed = json.loads(cleaned)
+                raw_posts = parsed.get("posts") if isinstance(parsed, dict) else parsed
+                if isinstance(raw_posts, list):
+                    valid_posts: list[ExtractedExternalPost] = []
+                    for item in raw_posts[:25]:
+                        if not isinstance(item, dict):
+                            continue
+                        norm_item = dict(item)
+                        if not norm_item.get("externalPostUrl") and source_url:
+                            norm_item["externalPostUrl"] = source_url
+                        if norm_item.get("amenities") and isinstance(norm_item["amenities"], list):
+                            norm_item["amenities"] = [
+                                a for a in norm_item["amenities"] if a in VALID_AMENITIES
+                            ]
+                        if norm_item.get("availableFrom"):
+                            norm_item["availableFrom"] = _normalize_future_or_today_date(
+                                str(norm_item["availableFrom"])
+                            )
+                        try:
+                            valid_posts.append(ExtractedExternalPost.model_validate(norm_item))
+                        except Exception:
+                            continue
+                    if valid_posts:
+                        return ExternalPostsExtractionResult(
+                            posts=valid_posts,
+                            fallbackUsed=False,
+                            modelUsed=f"{self.provider}:{self.model}",
+                        )
+            except Exception as exc:
+                logger.warning("LLM external posts extraction failed, using deterministic fallback: %s", exc)
+
+        return ExternalPostsExtractionResult(
+            posts=fallback_posts,
+            fallbackUsed=True,
+            modelUsed="deterministic-fallback",
+        )
+
     async def _gemini_chat(self, system_prompt: str, user_prompt: str, json_mode: bool) -> str:
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -506,3 +585,84 @@ class LLMService:
             res.raise_for_status()
             data = res.json()
             return data["choices"][0]["message"]["content"]
+
+
+_PHONE_RE = re.compile(r"(?:\+?91[\s\-]?)?([6-9]\d{9})\b")
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_WA_RE = re.compile(r"https?://(?:wa\.me|api\.whatsapp\.com)/\S+", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+", re.IGNORECASE)
+_BAD_URL_PARTS = ("graph.facebook.com", "oembed", "fbcdn.net", "/login", "/sharer", ".css", ".js", ".json", ".xml")
+
+
+def _is_human_post_url(url: str) -> bool:
+    low = url.lower()
+    return not any(part in low for part in _BAD_URL_PARTS)
+
+
+def _extract_external_posts_deterministic(
+    raw_text: str,
+    source_url: Optional[str],
+    source_name: Optional[str],
+) -> list[ExtractedExternalPost]:
+    blocks = [b.strip() for b in re.split(r"\n\s*---+\s*\n|\n{3,}", raw_text) if len(b.strip()) >= 20]
+    if not blocks and raw_text.strip():
+        blocks = [raw_text.strip()]
+
+    results: list[ExtractedExternalPost] = []
+    for block in blocks[:15]:
+        draft = extract_listing_draft_deterministic(block)
+        phone_m = _PHONE_RE.search(block)
+        email_m = _EMAIL_RE.search(block)
+        wa_m = _WA_RE.search(block)
+        urls = [u for u in _URL_RE.findall(block) if not _WA_RE.match(u) and _is_human_post_url(u)]
+        post_url = urls[0] if urls else source_url
+
+        contact_phone = f"+91{phone_m.group(1)}" if phone_m else None
+        contact_wa = wa_m.group(0) if wa_m else None
+        contact_email = email_m.group(0) if email_m else None
+
+        if not draft.rentMajor and not draft.cityName and len(block) < 40:
+            continue
+        if "is a group managed by" in block.lower() and not draft.rentMajor:
+            continue
+
+        conf = 0.85
+        if not draft.cityName:
+            conf -= 0.2
+        if not draft.rentMajor:
+            conf -= 0.2
+
+        results.append(
+            ExtractedExternalPost(
+                title=draft.title,
+                description=draft.description or block[:1200],
+                listingType=draft.listingType,
+                propertyType=draft.propertyType,
+                cityName=draft.cityName,
+                localityName=draft.localityName,
+                stateName=draft.stateName,
+                rentMajor=draft.rentMajor,
+                depositMajor=draft.depositMajor,
+                setupCostMajor=draft.setupCostMajor,
+                maintenanceMonthlyMajor=draft.maintenanceMonthlyMajor,
+                maidAvailable=draft.maidAvailable,
+                maidCostMonthlyMajor=draft.maidCostMonthlyMajor,
+                cookAvailable=draft.cookAvailable,
+                cookCostMonthlyMajor=draft.cookCostMonthlyMajor,
+                bhk=draft.bhk,
+                furnishing=draft.furnishing,
+                occupancyType=draft.occupancyType,
+                tenantPreference=draft.tenantPreference,
+                amenities=draft.amenities,
+                houseRules=draft.houseRules,
+                availableFrom=draft.availableFrom,
+                externalPostUrl=post_url,
+                contactPhone=contact_phone,
+                contactWhatsapp=contact_wa,
+                contactEmail=contact_email,
+                contactName=source_name,
+                otherContactInfo=None,
+                confidence=max(0.2, min(0.95, conf)),
+            )
+        )
+    return results

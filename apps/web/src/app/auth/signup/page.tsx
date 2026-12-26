@@ -49,7 +49,11 @@ export default function SignupPage() {
         }),
       });
       saveAuthSession(session);
-      router.push("/my-listings");
+      if (session.user.roles?.includes("ADMIN") || session.user.roles?.includes("DATA_OPS")) {
+        router.push("/admin");
+      } else {
+        router.push("/my-listings");
+      }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Signup failed.");
     } finally {

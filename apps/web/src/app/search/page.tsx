@@ -7,7 +7,15 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { ListingCard, ListingCardSkeleton } from "@/components/ListingCard";
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { Navbar } from "@/components/Navbar";
-import { ApiClientError, aiRequest, apiRequest, getStoredUser } from "@/lib/api";
+import { ApiClientError, apiRequest, getStoredUser } from "@/lib/api";
+import {
+  buildSearchQueryParams,
+  fetchListingsSearch,
+  hasLandmarkPhrase,
+  parsePromptToSearchFilters,
+  resolvePlaceForNearby,
+  type SearchFilterState,
+} from "@/lib/aiSearchFilters";
 import { useFavorites } from "@/lib/useFavorites";
 import type {
   BrokerageType,
@@ -18,7 +26,6 @@ import type {
   NearbyPlaceSuggestion,
   OccupancyType,
   SearchFacets,
-  SearchResults,
 } from "@/lib/types";
 
 const CATEGORY_PILLS: { value: ListingType | ""; label: string }[] = [
@@ -37,14 +44,25 @@ const BUDGET_PRESETS = [
   { value: "40000", label: "Under ₹40k" },
 ];
 
+const AI_EXPLORE_EXAMPLES = [
+  "Private room near AMB Mall under 25k",
+  "Furnished 2BHK in Hyderabad no brokerage",
+  "Flatmate replacement in Bengaluru under 18k",
+];
+
 function SearchPageContent() {
   const params = useSearchParams();
+  const initialLat = params.get("latitude");
+  const initialLng = params.get("longitude");
+  const initialAmenities = params.get("amenities");
+
   const [locationText, setLocationText] = useState(params.get("q") ?? params.get("city") ?? "");
   const [city, setCity] = useState(params.get("city") ?? "");
   const [localities, setLocalities] = useState(params.get("localities") ?? "");
-  const [latitude, setLatitude] = useState<number | null>(null);
-  const [longitude, setLongitude] = useState<number | null>(null);
-  const [radiusKm, setRadiusKm] = useState("EXACT");
+  const [qText, setQText] = useState(params.get("q") ?? "");
+  const [latitude, setLatitude] = useState<number | null>(initialLat ? Number(initialLat) : null);
+  const [longitude, setLongitude] = useState<number | null>(initialLng ? Number(initialLng) : null);
+  const [radiusKm, setRadiusKm] = useState(params.get("radiusKm") ?? "EXACT");
 
   const [listingType, setListingType] = useState<ListingType | "">(
     (params.get("listingType") as ListingType) ?? ""
@@ -53,11 +71,21 @@ function SearchPageContent() {
   const [furnishing, setFurnishing] = useState<FurnishingStatus | "">(
     (params.get("furnishing") as FurnishingStatus) ?? ""
   );
-  const [occupancy, setOccupancy] = useState<OccupancyType | "">("");
+  const [occupancy, setOccupancy] = useState<OccupancyType | "">(
+    (params.get("occupancy") as OccupancyType) ?? ""
+  );
   const [brokerage, setBrokerage] = useState<BrokerageType | "">(
     (params.get("brokerageType") as BrokerageType) ?? ""
   );
+  const [amenities, setAmenities] = useState<string[]>(
+    initialAmenities ? initialAmenities.split(",").filter(Boolean) : []
+  );
   const [sort, setSort] = useState("RELEVANCE");
+
+  const [aiPrompt, setAiPrompt] = useState(params.get("aiPrompt") ?? "");
+  const [aiSearching, setAiSearching] = useState(false);
+  const [aiAppliedTags, setAiAppliedTags] = useState<string[]>([]);
+  const [aiAppliedModel, setAiAppliedModel] = useState<string | null>(null);
 
   const [items, setItems] = useState<ListingSummary[]>([]);
   const [totalMatching, setTotalMatching] = useState(0);
@@ -71,128 +99,29 @@ function SearchPageContent() {
   const { savedIds, toggleFavorite, feedback: favFeedback, clearFeedback } = useFavorites();
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
-  function buildQueryParams(
-    cursor?: string | null,
-    overrides?: Partial<{
-      city: string;
-      localities: string;
-      locationText: string;
-      latitude: number | null;
-      longitude: number | null;
-      radiusKm: string;
-      listingType: ListingType | "";
-      maxRentMajor: string;
-      furnishing: FurnishingStatus | "";
-      occupancy: OccupancyType | "";
-      brokerage: BrokerageType | "";
-      sort: string;
-    }>
-  ) {
-    const curCity = overrides?.city !== undefined ? overrides.city : city;
-    const curLocText = overrides?.locationText !== undefined ? overrides.locationText : locationText;
-    const curLocalities = overrides?.localities !== undefined ? overrides.localities : localities;
-    const curLat = overrides?.latitude !== undefined ? overrides.latitude : latitude;
-    const curLng = overrides?.longitude !== undefined ? overrides.longitude : longitude;
-    const curRadius = overrides?.radiusKm !== undefined ? overrides.radiusKm : radiusKm;
-    const curType = overrides?.listingType !== undefined ? overrides.listingType : listingType;
-    const curRent = overrides?.maxRentMajor !== undefined ? overrides.maxRentMajor : maxRentMajor;
-    const curFurn = overrides?.furnishing !== undefined ? overrides.furnishing : furnishing;
-    const curOcc = overrides?.occupancy !== undefined ? overrides.occupancy : occupancy;
-    const curBrok = overrides?.brokerage !== undefined ? overrides.brokerage : brokerage;
-    const curSort = overrides?.sort !== undefined ? overrides.sort : sort;
-
-    const useGeoRadius = curLat != null && curLng != null && curRadius !== "EXACT";
-    const qs = new URLSearchParams();
-    qs.set("country", "IN");
-    if (curCity) {
-      qs.set("city", curCity);
-    } else if (!useGeoRadius && curLocText.trim()) {
-      qs.set("q", curLocText.trim());
-    }
-    if (!useGeoRadius && curLocalities.trim()) {
-      qs.set("localities", curLocalities.trim());
-    }
-    if (useGeoRadius) {
-      qs.set("latitude", String(curLat));
-      qs.set("longitude", String(curLng));
-      qs.set("radiusKm", curRadius);
-    }
-    if (curType) qs.set("listingType", curType);
-    if (curRent) {
-      qs.set("currency", "INR");
-      qs.set("maxRentMinor", String(Math.round(Number(curRent) * 100)));
-    }
-    if (curFurn) qs.set("furnishing", curFurn);
-    if (curOcc) qs.set("occupancy", curOcc);
-    if (curBrok) qs.set("brokerageType", curBrok);
-    qs.set("sort", curSort);
-    qs.set("limit", "12");
-    if (cursor) qs.set("cursor", cursor);
-    return qs;
-  }
-
-  async function fetchSearchPage(qs: URLSearchParams) {
-    const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080"}/api/v1/search/listings?${qs.toString()}`
-    );
-    const json = await res.json();
-    if (!res.ok) {
-      throw new Error(json?.error?.message ?? "Search failed.");
-    }
+  function buildFilterState(overrides?: Partial<SearchFilterState>): SearchFilterState {
     return {
-      data: json.data as SearchResults,
-      nextCursor: (json.meta?.nextCursor as string | null | undefined) ?? null,
+      locationText: overrides?.locationText !== undefined ? overrides.locationText : locationText,
+      city: overrides?.city !== undefined ? overrides.city : city,
+      localities: overrides?.localities !== undefined ? overrides.localities : localities,
+      q: overrides?.q !== undefined ? overrides.q : qText,
+      latitude: overrides?.latitude !== undefined ? overrides.latitude : latitude,
+      longitude: overrides?.longitude !== undefined ? overrides.longitude : longitude,
+      radiusKm: overrides?.radiusKm !== undefined ? overrides.radiusKm : radiusKm,
+      listingType: overrides?.listingType !== undefined ? overrides.listingType : listingType,
+      maxRentMajor: overrides?.maxRentMajor !== undefined ? overrides.maxRentMajor : maxRentMajor,
+      furnishing: overrides?.furnishing !== undefined ? overrides.furnishing : furnishing,
+      occupancy: overrides?.occupancy !== undefined ? overrides.occupancy : occupancy,
+      brokerage: overrides?.brokerage !== undefined ? overrides.brokerage : brokerage,
+      amenities: overrides?.amenities !== undefined ? overrides.amenities : amenities,
+      sort: overrides?.sort !== undefined ? overrides.sort : sort,
     };
-  }
-
-  async function resolvePlaceForNearby(queryText: string): Promise<NearbyPlaceSuggestion | null> {
-    const trimmed = queryText.trim();
-    if (trimmed.length < 2) return null;
-
-    // 1. Try backend suggestions first (powered by Google Places API v1 + Atlas/fuzzy location index)
-    try {
-      const suggestions = await apiRequest<LocationSuggestion[]>(
-        `/api/v1/search/suggestions?q=${encodeURIComponent(trimmed)}&country=IN&limit=3`,
-        { auth: false }
-      );
-      const geoHit = suggestions.find((s) => s.latitude != null && s.longitude != null);
-      if (geoHit) {
-        return {
-          landmarkLabel: geoHit.label,
-          city: geoHit.cityName ?? geoHit.name,
-          primaryLocality: geoHit.type === "LOCALITY" ? geoHit.name : null,
-          nearbyLocalities: geoHit.type === "LOCALITY" ? [geoHit.name] : [],
-          latitude: geoHit.latitude ?? null,
-          longitude: geoHit.longitude ?? null,
-          suggestedRadiusKm: 5,
-          fallbackUsed: false,
-          modelUsed: geoHit.source ?? "google-places",
-        };
-      }
-    } catch {
-      // fall through to AI landmark resolver
-    }
-
-    // 2. Fallback: AI landmark resolver (for informal names or multi-locality areas)
-    try {
-      const resolved = await aiRequest<NearbyPlaceSuggestion>("/api/v1/ai/locations/resolve-nearby", {
-        auth: false,
-        method: "POST",
-        body: JSON.stringify({ query: trimmed }),
-      });
-      if (resolved && (resolved.latitude != null || resolved.nearbyLocalities.length > 0 || resolved.city)) {
-        return resolved;
-      }
-    } catch {
-      // ignore
-    }
-    return null;
   }
 
   async function runSearch(
     append = false,
     cursor?: string | null,
-    overrides?: Parameters<typeof buildQueryParams>[1]
+    overrides?: Partial<SearchFilterState>
   ) {
     setLoading(true);
     setError(null);
@@ -200,31 +129,32 @@ function SearchPageContent() {
       setNearbyNote(null);
     }
     try {
-      const curLocText = (
-        overrides?.locationText !== undefined ? overrides.locationText : locationText
-      ).trim();
-      const curCity = overrides?.city !== undefined ? overrides.city : city;
-      const curLat = overrides?.latitude !== undefined ? overrides.latitude : latitude;
-      const curLng = overrides?.longitude !== undefined ? overrides.longitude : longitude;
-      const curRadius = overrides?.radiusKm !== undefined ? overrides.radiusKm : radiusKm;
-      const isProximityPhrase = /\b(near|nearby|around|close\s+to|next\s+to|opposite|opp\.?|beside|mall|metro|tech\s+park|hospital|signal|circle|campus|station)\b/i.test(
-        curLocText
-      );
+      const state = buildFilterState(overrides);
+      const curLocText = state.locationText.trim();
+      const isProximityPhrase = hasLandmarkPhrase(curLocText);
 
-      // If user typed a landmark or "near ..." phrase without picking from autocomplete, resolve it first
-      let effectiveOverrides = overrides ? { ...overrides } : undefined;
+      let effectiveState: SearchFilterState = { ...state };
       let resolvedLandmark: NearbyPlaceSuggestion | null = null;
-      if (!append && !cursor && curLocText && curLat == null && (isProximityPhrase || curRadius !== "EXACT")) {
+
+      if (
+        !append &&
+        !cursor &&
+        curLocText &&
+        state.latitude == null &&
+        (isProximityPhrase || state.radiusKm !== "EXACT")
+      ) {
         resolvedLandmark = await resolvePlaceForNearby(curLocText);
         if (resolvedLandmark?.latitude != null && resolvedLandmark?.longitude != null) {
           const nextRad =
-            curRadius !== "EXACT" ? curRadius : String(Math.round(resolvedLandmark.suggestedRadiusKm || 5));
+            state.radiusKm !== "EXACT"
+              ? state.radiusKm
+              : String(Math.round(resolvedLandmark.suggestedRadiusKm || 5));
           setCity(resolvedLandmark.city ?? "");
           setLatitude(resolvedLandmark.latitude);
           setLongitude(resolvedLandmark.longitude);
           setRadiusKm(nextRad);
-          effectiveOverrides = {
-            ...(effectiveOverrides ?? {}),
+          effectiveState = {
+            ...effectiveState,
             city: resolvedLandmark.city ?? "",
             latitude: resolvedLandmark.latitude,
             longitude: resolvedLandmark.longitude,
@@ -237,8 +167,8 @@ function SearchPageContent() {
           const locs = resolvedLandmark.nearbyLocalities.join(", ");
           setCity(resolvedLandmark.city);
           setLocalities(locs);
-          effectiveOverrides = {
-            ...(effectiveOverrides ?? {}),
+          effectiveState = {
+            ...effectiveState,
             city: resolvedLandmark.city,
             localities: locs,
           };
@@ -248,24 +178,28 @@ function SearchPageContent() {
         }
       }
 
-      let qs = buildQueryParams(cursor, effectiveOverrides);
-      let result = await fetchSearchPage(qs);
+      let qs = buildSearchQueryParams(effectiveState, 12, cursor);
+      let result = await fetchListingsSearch(qs);
 
-      // Automatic nearby fallback when exact query or tight radius returns 0 matches
-      if (!append && !cursor && result.data.totalMatching === 0 && (curLocText || curCity)) {
-        const place = resolvedLandmark ?? (curLocText ? await resolvePlaceForNearby(curLocText) : null);
+      if (
+        !append &&
+        !cursor &&
+        result.data.totalMatching === 0 &&
+        (curLocText || effectiveState.city)
+      ) {
+        const place =
+          resolvedLandmark ?? (curLocText ? await resolvePlaceForNearby(curLocText) : null);
         if (place?.latitude != null && place?.longitude != null) {
-          const fallbackRadius =
-            curRadius === "5" || effectiveOverrides?.radiusKm === "5" ? "10" : "25";
-          const geoOverrides: Parameters<typeof buildQueryParams>[1] = {
-            ...(effectiveOverrides ?? {}),
-            city: place.city ?? curCity,
+          const fallbackRadius = effectiveState.radiusKm === "5" ? "10" : "25";
+          const geoState: SearchFilterState = {
+            ...effectiveState,
+            city: place.city ?? effectiveState.city,
             latitude: place.latitude,
             longitude: place.longitude,
             radiusKm: fallbackRadius,
           };
-          const geoQs = buildQueryParams(null, geoOverrides);
-          const geoResult = await fetchSearchPage(geoQs);
+          const geoQs = buildSearchQueryParams(geoState, 12, null);
+          const geoResult = await fetchListingsSearch(geoQs);
           if (geoResult.data.totalMatching > 0) {
             qs = geoQs;
             result = geoResult;
@@ -274,19 +208,19 @@ function SearchPageContent() {
             setLongitude(place.longitude);
             setRadiusKm(fallbackRadius);
             setNearbyNote(
-              `No exact matches for "${curLocText || curCity}"; showing listings within ${fallbackRadius} km of ${place.landmarkLabel}`
+              `No exact matches for "${curLocText || effectiveState.city}"; showing listings within ${fallbackRadius} km of ${place.landmarkLabel}`
             );
           } else if (place.city && place.nearbyLocalities.length > 0) {
-            const areaOverrides: Parameters<typeof buildQueryParams>[1] = {
-              ...(effectiveOverrides ?? {}),
+            const areaState: SearchFilterState = {
+              ...effectiveState,
               city: place.city,
               localities: place.nearbyLocalities.join(", "),
               latitude: null,
               longitude: null,
               radiusKm: "EXACT",
             };
-            const areaQs = buildQueryParams(null, areaOverrides);
-            const areaResult = await fetchSearchPage(areaQs);
+            const areaQs = buildSearchQueryParams(areaState, 12, null);
+            const areaResult = await fetchListingsSearch(areaQs);
             if (areaResult.data.totalMatching > 0) {
               qs = areaQs;
               result = areaResult;
@@ -298,13 +232,12 @@ function SearchPageContent() {
         }
       } else if (
         !append &&
-        (effectiveOverrides?.latitude ?? curLat) != null &&
-        (effectiveOverrides?.radiusKm ?? curRadius) !== "EXACT" &&
+        effectiveState.latitude != null &&
+        effectiveState.radiusKm !== "EXACT" &&
         !resolvedLandmark &&
         curLocText
       ) {
-        const activeRad = effectiveOverrides?.radiusKm ?? curRadius;
-        setNearbyNote(`Showing listings within ${activeRad} km of ${curLocText}`);
+        setNearbyNote(`Showing listings within ${effectiveState.radiusKm} km of ${curLocText}`);
       }
 
       setItems((prev) => (append ? [...prev, ...result.data.items] : result.data.items));
@@ -324,9 +257,56 @@ function SearchPageContent() {
   }
 
   useEffect(() => {
-    runSearch(false, null);
+    const initialAiPrompt = params.get("aiPrompt");
+    if (initialAiPrompt && initialAiPrompt.trim().length >= 3) {
+      void handleAiSearch(undefined, initialAiPrompt);
+    } else {
+      void runSearch(false, null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function handleAiSearch(e?: React.FormEvent, overridePrompt?: string) {
+    if (e) e.preventDefault();
+    const promptToUse = (overridePrompt ?? aiPrompt).trim();
+    if (promptToUse.length < 2) return;
+
+    if (overridePrompt !== undefined) {
+      setAiPrompt(overridePrompt);
+    }
+    setAiSearching(true);
+    setError(null);
+    setAiAppliedTags([]);
+    try {
+      const parsed = await parsePromptToSearchFilters(promptToUse);
+      const f = parsed.filters;
+      setLocationText(f.locationText);
+      setCity(f.city);
+      setLocalities(f.localities);
+      setQText(f.q);
+      setLatitude(f.latitude);
+      setLongitude(f.longitude);
+      setRadiusKm(f.radiusKm);
+      setListingType(f.listingType);
+      setMaxRentMajor(f.maxRentMajor);
+      setFurnishing(f.furnishing);
+      setOccupancy(f.occupancy);
+      setBrokerage(f.brokerage);
+      setAmenities(f.amenities);
+      setSort(f.sort);
+      setAiAppliedTags(parsed.summaryTags);
+      setAiAppliedModel(parsed.modelUsed);
+
+      await runSearch(false, null, f);
+      if (parsed.nearbyNote) {
+        setNearbyNote(parsed.nearbyNote);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI search failed.");
+    } finally {
+      setAiSearching(false);
+    }
+  }
 
   function handleLocationSelect(s: LocationSuggestion) {
     const nextCity = s.cityName ?? s.name;
@@ -338,12 +318,14 @@ function SearchPageContent() {
     setLocationText(s.label);
     setCity(nextCity);
     setLocalities(nextLocalities);
+    setQText("");
     setLatitude(nextLat);
     setLongitude(nextLng);
     setRadiusKm(nextRadius);
-    runSearch(false, null, {
+    void runSearch(false, null, {
       city: nextCity,
       localities: nextLocalities,
+      q: "",
       locationText: s.label,
       latitude: nextLat,
       longitude: nextLng,
@@ -352,9 +334,13 @@ function SearchPageContent() {
   }
 
   function resetAllFilters() {
+    setAiPrompt("");
+    setAiAppliedTags([]);
+    setAiAppliedModel(null);
     setLocationText("");
     setCity("");
     setLocalities("");
+    setQText("");
     setLatitude(null);
     setLongitude(null);
     setRadiusKm("EXACT");
@@ -364,10 +350,12 @@ function SearchPageContent() {
     setFurnishing("");
     setOccupancy("");
     setBrokerage("");
+    setAmenities([]);
     setSort("RELEVANCE");
-    runSearch(false, null, {
+    void runSearch(false, null, {
       city: "",
       localities: "",
+      q: "",
       locationText: "",
       latitude: null,
       longitude: null,
@@ -377,6 +365,7 @@ function SearchPageContent() {
       furnishing: "",
       occupancy: "",
       brokerage: "",
+      amenities: [],
       sort: "RELEVANCE",
     });
   }
@@ -393,16 +382,19 @@ function SearchPageContent() {
         method: "POST",
         body: JSON.stringify({
           name,
+          customPrompt: aiPrompt.trim() || null,
           notificationEnabled: true,
           filters: {
             countryCode: "IN",
             city: city || null,
             localities: localities ? [localities] : null,
+            q: qText || null,
             listingTypes: listingType ? [listingType] : null,
             currency: maxRentMajor ? "INR" : null,
             maxRentMinor: maxRentMajor ? Math.round(Number(maxRentMajor) * 100) : null,
             furnishing: furnishing ? [furnishing] : null,
             occupancy: occupancy ? [occupancy] : null,
+            amenities,
             brokerageType: brokerage || null,
             sort,
           },
@@ -421,7 +413,15 @@ function SearchPageContent() {
   }
 
   const hasActiveFilters = Boolean(
-    city || locationText || listingType || maxRentMajor || furnishing || occupancy || brokerage
+    city ||
+      locationText ||
+      qText ||
+      listingType ||
+      maxRentMajor ||
+      furnishing ||
+      occupancy ||
+      brokerage ||
+      amenities.length > 0
   );
 
   return (
@@ -430,19 +430,91 @@ function SearchPageContent() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Explore Rentals Across India</h1>
           <p className="text-xs text-slate-500">
-            Filter interactively by locality, category, budget, furnishing, and zero brokerage.
+            Search in natural language with AI or filter interactively by locality, category, budget, furnishing, and zero brokerage.
           </p>
         </div>
         <Link
           href="/ai"
           className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
         >
-          ✨ Prefer conversational search? Ask AI
+          💬 Full AI Copilot Chat
         </Link>
       </div>
 
       <ClientOnly>
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          {/* Search with AI bar */}
+          <form
+            onSubmit={(e) => void handleAiSearch(e)}
+            className="rounded-xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 via-white to-violet-50/70 p-3.5"
+          >
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="flex-1">
+                <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-indigo-700">
+                  ✨ Search with AI (Auto-applies filters &amp; shows properties below)
+                </label>
+                <input
+                  type="text"
+                  aria-label="Search properties with AI"
+                  placeholder="e.g. Furnished private room near AMB Mall Hyderabad under 25k zero brokerage..."
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  className="w-full rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={aiSearching || aiPrompt.trim().length < 2}
+                className="shrink-0 self-end rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:from-indigo-700 hover:to-violet-700 disabled:opacity-50"
+              >
+                {aiSearching ? "Applying AI filters..." : "Search with AI ✨"}
+              </button>
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-semibold text-slate-500">Try:</span>
+              {AI_EXPLORE_EXAMPLES.map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  onClick={() => void handleAiSearch(undefined, sample)}
+                  className="rounded-full border border-indigo-200 bg-white px-2.5 py-0.5 text-indigo-700 hover:bg-indigo-50"
+                >
+                  {sample}
+                </button>
+              ))}
+            </div>
+            {(aiAppliedTags.length > 0 || amenities.length > 0) && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-indigo-100 pt-2 text-[11px]">
+                <span className="font-semibold text-indigo-800">
+                  AI applied ({aiAppliedModel ?? "ai"}):
+                </span>
+                {aiAppliedTags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-full bg-indigo-100 px-2.5 py-0.5 font-medium text-indigo-800"
+                  >
+                    {tag}
+                  </span>
+                ))}
+                {amenities.map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    onClick={() => {
+                      const nextAmenities = amenities.filter((x) => x !== a);
+                      setAmenities(nextAmenities);
+                      void runSearch(false, null, { amenities: nextAmenities });
+                    }}
+                    className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-medium text-emerald-800 hover:bg-emerald-200"
+                  >
+                    ✓ {a.replace(/_/g, " ")} ×
+                  </button>
+                ))}
+              </div>
+            )}
+          </form>
+
+          {/* Standard Location + Manual Filters */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -457,6 +529,7 @@ function SearchPageContent() {
                 setLocationText(val);
                 setCity("");
                 setLocalities("");
+                setQText("");
                 setLatitude(null);
                 setLongitude(null);
                 if (!val) {
@@ -496,7 +569,7 @@ function SearchPageContent() {
             </button>
           </form>
 
-          <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {CATEGORY_PILLS.map((pill) => {
               const active = listingType === pill.value;
               return (
@@ -505,7 +578,7 @@ function SearchPageContent() {
                   type="button"
                   onClick={() => {
                     setListingType(pill.value);
-                    runSearch(false, null, { listingType: pill.value });
+                    void runSearch(false, null, { listingType: pill.value });
                   }}
                   className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
                     active
@@ -529,7 +602,7 @@ function SearchPageContent() {
                   onClick={() => {
                     const next = active ? "" : b.value;
                     setMaxRentMajor(next);
-                    runSearch(false, null, { maxRentMajor: next });
+                    void runSearch(false, null, { maxRentMajor: next });
                   }}
                   className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                     active
@@ -547,7 +620,7 @@ function SearchPageContent() {
               onClick={() => {
                 const next: BrokerageType | "" = brokerage === "NO_BROKERAGE" ? "" : "NO_BROKERAGE";
                 setBrokerage(next);
-                runSearch(false, null, { brokerage: next });
+                void runSearch(false, null, { brokerage: next });
               }}
               className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                 brokerage === "NO_BROKERAGE"
@@ -559,13 +632,14 @@ function SearchPageContent() {
             </button>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-xs">
             <select
+              aria-label="Furnishing filter"
               value={furnishing}
               onChange={(e) => {
                 const next = e.target.value as FurnishingStatus | "";
                 setFurnishing(next);
-                runSearch(false, null, { furnishing: next });
+                void runSearch(false, null, { furnishing: next });
               }}
               className="rounded-lg border border-slate-300 px-2.5 py-1.5"
             >
@@ -575,11 +649,12 @@ function SearchPageContent() {
               <option value="UNFURNISHED">Unfurnished</option>
             </select>
             <select
+              aria-label="Occupancy filter"
               value={occupancy}
               onChange={(e) => {
                 const next = e.target.value as OccupancyType | "";
                 setOccupancy(next);
-                runSearch(false, null, { occupancy: next });
+                void runSearch(false, null, { occupancy: next });
               }}
               className="rounded-lg border border-slate-300 px-2.5 py-1.5"
             >
@@ -589,10 +664,11 @@ function SearchPageContent() {
               <option value="TRIPLE">Triple</option>
             </select>
             <select
+              aria-label="Sort listings"
               value={sort}
               onChange={(e) => {
                 setSort(e.target.value);
-                runSearch(false, null, { sort: e.target.value });
+                void runSearch(false, null, { sort: e.target.value });
               }}
               className="rounded-lg border border-slate-300 px-2.5 py-1.5"
             >
@@ -666,7 +742,7 @@ function SearchPageContent() {
                 onClick={() => {
                   setCity(c.key);
                   setLocationText(c.key);
-                  runSearch(false, null, { city: c.key, locationText: c.key });
+                  void runSearch(false, null, { city: c.key, locationText: c.key });
                 }}
                 className="rounded-full bg-white px-3 py-1 text-slate-700 shadow-xs ring-1 ring-slate-200 hover:bg-indigo-50 hover:text-indigo-700"
               >
@@ -687,7 +763,7 @@ function SearchPageContent() {
         <div className="mt-8 rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
           <h2 className="text-base font-bold text-slate-900">No rentals match all selected filters</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Try clearing one filter or describe what you want in natural language to RentMate AI.
+            Try clearing one filter or describe what you want in natural language above.
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-3">
             {latitude != null && longitude != null && radiusKm === "EXACT" && (
@@ -695,7 +771,7 @@ function SearchPageContent() {
                 type="button"
                 onClick={() => {
                   setRadiusKm("15");
-                  runSearch(false, null, { radiusKm: "15" });
+                  void runSearch(false, null, { radiusKm: "15" });
                 }}
                 className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
               >
@@ -707,7 +783,7 @@ function SearchPageContent() {
                 type="button"
                 onClick={() => {
                   setLocalities("");
-                  runSearch(false, null, { localities: "" });
+                  void runSearch(false, null, { localities: "" });
                 }}
                 className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
@@ -725,7 +801,7 @@ function SearchPageContent() {
               href="/ai"
               className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
             >
-              Try AI Search ✨
+              Open AI Chat ✨
             </Link>
           </div>
         </div>
@@ -749,7 +825,7 @@ function SearchPageContent() {
           <div className="mt-8 text-center">
             <button
               type="button"
-              onClick={() => runSearch(true, nextCursor)}
+              onClick={() => void runSearch(true, nextCursor)}
               className="rounded-xl border border-slate-300 bg-white px-6 py-2.5 text-sm font-semibold text-slate-700 shadow-xs hover:bg-slate-50"
             >
               Load More Listings

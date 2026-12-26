@@ -85,3 +85,9 @@ rentmate:
     require-review-for-user-listings: false
   listing:
     expiry-scheduler-enabled: ${LISTING_EXPIRY_SCHEDULER_ENABLED:true}
+  ai-service:
+    url: ${AI_SERVICE_URL:http://localhost:8000}
+  ingestion:
+    scheduler-enabled: ${INGESTION_SCHEDULER_ENABLED:true}
+  admin:
+    bootstrap-emails: ${ADMIN_BOOTSTRAP_EMAILS:}

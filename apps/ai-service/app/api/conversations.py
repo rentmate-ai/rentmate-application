@@ -51,6 +51,12 @@ class ResolveNearbyRequest(BaseModel):
     query: str = Field(min_length=2, max_length=300)
 
 
+class ExtractExternalPostsRequest(BaseModel):
+    rawText: str = Field(min_length=15, max_length=30000)
+    sourceUrl: Optional[str] = Field(default=None, max_length=2000)
+    sourceName: Optional[str] = Field(default=None, max_length=180)
+
+
 def _request_id(request: Request) -> str:
     return request.headers.get("X-Request-Id", str(uuid.uuid4()))
 
@@ -260,3 +266,17 @@ async def resolve_nearby_location(
 ) -> dict[str, Any]:
     place = await orchestrator.resolve_nearby_place(req.query)
     return {"data": place.model_dump(), "meta": {"requestId": _request_id(request)}}
+
+
+@router.post("/ingestion/extract-posts")
+async def extract_external_posts(
+    req: ExtractExternalPostsRequest,
+    request: Request,
+    _: Optional[AuthenticatedUser] = Depends(optional_user),
+) -> dict[str, Any]:
+    result = await orchestrator.llm.extract_external_posts(
+        raw_text=req.rawText,
+        source_url=req.sourceUrl,
+        source_name=req.sourceName,
+    )
+    return {"data": result.model_dump(), "meta": {"requestId": _request_id(request)}}

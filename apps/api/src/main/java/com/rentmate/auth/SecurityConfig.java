@@ -100,14 +100,14 @@ public class SecurityConfig {
                                                 "/api/v1/auth/login",
                                                 "/api/v1/auth/refresh",
                                                 "/api/v1/auth/logout",
-                                                "/api/v1/auth/verify-email",
-                                                "/api/v1/auth/forgot-password",
-                                                "/api/v1/auth/reset-password")
+                                                "/api/v1/auth/verify-email")
                                         .permitAll()
                                         .requestMatchers(
                                                 HttpMethod.GET,
                                                 "/api/v1/listings",
                                                 "/api/v1/listings/*",
+                                                "/api/v1/listings/*/reviews",
+                                                "/api/v1/app-feedback",
                                                 "/api/v1/listings/*/similar",
                                                 "/api/v1/listings/*/compare-data",
                                                 "/api/v1/search/**",

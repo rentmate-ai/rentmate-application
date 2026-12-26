@@ -30,11 +30,6 @@ public final class AuthDtos {
 
     public record VerifyEmailRequest(@NotBlank String token) {}
 
-    public record ForgotPasswordRequest(@NotBlank @Email String email) {}
-
-    public record ResetPasswordRequest(
-            @NotBlank String token, @NotBlank @Size(min = 8, max = 128) String newPassword) {}
-
     public record AuthUserSummary(
             String id,
             String email,
