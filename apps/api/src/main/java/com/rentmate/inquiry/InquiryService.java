@@ -13,9 +13,12 @@ import com.rentmate.notification.NotificationRepository;
 import com.rentmate.user.UserDocument;
 import com.rentmate.user.UserRepository;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -29,12 +32,40 @@ public class InquiryService {
     public record InquiryHistoryView(
             List<InquiryDocument> sent, List<InquiryDocument> received) {}
 
+    public record ChatMessageDto(
+            String id,
+            String threadId,
+            String listingId,
+            String senderUserId,
+            String senderDisplayName,
+            String body,
+            Instant createdAt) {}
+
+    public record ChatThreadView(
+            String threadId,
+            String listingId,
+            String listingTitle,
+            String ownerUserId,
+            String ownerDisplayName,
+            String seekerUserId,
+            String seekerDisplayName,
+            long unreadCount,
+            String lastMessagePreview,
+            Instant lastMessageAt,
+            List<ChatMessageDto> messages) {}
+
     private final InquiryRepository inquiryRepository;
     private final BlockedUserRepository blockedUserRepository;
     private final ListingService listingService;
     private final UserRepository userRepository;
     private final NotificationRepository notificationRepository;
     private final AuditService auditService;
+    private ListingChatMessageRepository chatMessageRepository;
+
+    @Autowired(required = false)
+    public void setChatMessageRepository(ListingChatMessageRepository chatMessageRepository) {
+        this.chatMessageRepository = chatMessageRepository;
+    }
 
     public InquiryService(
             InquiryRepository inquiryRepository,
@@ -82,6 +113,22 @@ public class InquiryService {
         inquiry.setStatus("SENT");
         inquiry.setCreatedAt(now);
         inquiryRepository.save(inquiry);
+
+        if (chatMessageRepository != null && listing.getOwnerUserId() != null) {
+            ListingChatMessageDocument chatMsg = new ListingChatMessageDocument();
+            chatMsg.setId(UUID.randomUUID().toString());
+            chatMsg.setThreadId(threadId(listingId, sender.userId(), listing.getOwnerUserId()));
+            chatMsg.setListingId(listingId);
+            chatMsg.setListingTitle(listing.getTitle());
+            chatMsg.setOwnerUserId(listing.getOwnerUserId());
+            chatMsg.setSeekerUserId(sender.userId());
+            chatMsg.setSenderUserId(sender.userId());
+            chatMsg.setSenderDisplayName(senderName);
+            chatMsg.setBody(message.trim());
+            chatMsg.setReadByRecipient(false);
+            chatMsg.setCreatedAt(now);
+            chatMessageRepository.save(chatMsg);
+        }
 
         if (listing.getOwnerUserId() != null) {
             NotificationDocument notif = new NotificationDocument();
@@ -157,5 +204,228 @@ public class InquiryService {
         blockedUserRepository
                 .findByUserIdAndBlockedUserId(userId, targetUserId)
                 .ifPresent(blockedUserRepository::delete);
+    }
+
+    public ChatThreadView getListingChat(
+            String listingId, AuthenticatedUser viewer, String requestedSeekerUserId) {
+        ListingDocument listing = listingService.loadNonDeletedListing(listingId);
+        String ownerId = listing.getOwnerUserId();
+        if (ownerId == null || ownerId.isBlank()) {
+            throw new BadRequestException(
+                    "NO_OWNER_ACCOUNT", "This imported post does not have a direct owner chat account.");
+        }
+
+        boolean viewerIsOwner = ownerId.equals(viewer.userId());
+        String seekerId =
+                viewerIsOwner && requestedSeekerUserId != null && !requestedSeekerUserId.isBlank()
+                        ? requestedSeekerUserId.trim()
+                        : viewer.userId();
+
+        if (viewerIsOwner && seekerId.equals(ownerId)) {
+            throw new BadRequestException(
+                    "SEEKER_REQUIRED", "Select a seeker conversation from Messages to reply.");
+        }
+
+        String tid = threadId(listingId, seekerId, ownerId);
+        List<ListingChatMessageDocument> docs =
+                chatMessageRepository != null
+                        ? chatMessageRepository.findByThreadIdOrderByCreatedAtAsc(tid)
+                        : List.of();
+
+        // Mark unread messages directed at viewer as read
+        if (chatMessageRepository != null) {
+            List<ListingChatMessageDocument> toUpdate = new ArrayList<>();
+            for (ListingChatMessageDocument d : docs) {
+                if (!d.isReadByRecipient() && !viewer.userId().equals(d.getSenderUserId())) {
+                    d.setReadByRecipient(true);
+                    toUpdate.add(d);
+                }
+            }
+            if (!toUpdate.isEmpty()) {
+                chatMessageRepository.saveAll(toUpdate);
+            }
+        }
+
+        return buildThreadView(tid, listingId, listing.getTitle(), ownerId, seekerId, viewer.userId(), docs);
+    }
+
+    public ChatThreadView sendListingChatMessage(
+            String listingId,
+            AuthenticatedUser sender,
+            String body,
+            String requestedSeekerUserId) {
+        ListingDocument listing = listingService.loadNonDeletedListing(listingId);
+        if (listing.getStatus() != ListingStatus.ACTIVE) {
+            throw new BadRequestException(
+                    "LISTING_UNAVAILABLE", "Chat is only available on active listings.");
+        }
+        String ownerId = listing.getOwnerUserId();
+        if (ownerId == null || ownerId.isBlank()) {
+            throw new BadRequestException(
+                    "NO_OWNER_ACCOUNT", "This post does not have an owner account on RentMate.");
+        }
+
+        boolean senderIsOwner = ownerId.equals(sender.userId());
+        String seekerId;
+        String recipientId;
+        if (senderIsOwner) {
+            if (requestedSeekerUserId == null || requestedSeekerUserId.isBlank()) {
+                throw new BadRequestException(
+                        "SEEKER_REQUIRED", "Target seeker user ID is required to reply.");
+            }
+            seekerId = requestedSeekerUserId.trim();
+            if (seekerId.equals(ownerId)) {
+                throw new BadRequestException("SELF_CHAT", "You cannot chat with yourself.");
+            }
+            recipientId = seekerId;
+        } else {
+            seekerId = sender.userId();
+            recipientId = ownerId;
+        }
+
+        if (blockedUserRepository.existsByUserIdAndBlockedUserId(recipientId, sender.userId())) {
+            throw new ForbiddenException("You cannot send messages to this user.");
+        }
+
+        UserDocument senderDoc = userRepository.findById(sender.userId()).orElse(null);
+        String senderName =
+                senderDoc != null && senderDoc.getDisplayName() != null
+                        ? senderDoc.getDisplayName()
+                        : "RentMate Member";
+        Instant now = Instant.now();
+        String tid = threadId(listingId, seekerId, ownerId);
+
+        if (chatMessageRepository != null) {
+            ListingChatMessageDocument doc = new ListingChatMessageDocument();
+            doc.setId(UUID.randomUUID().toString());
+            doc.setThreadId(tid);
+            doc.setListingId(listingId);
+            doc.setListingTitle(listing.getTitle());
+            doc.setOwnerUserId(ownerId);
+            doc.setSeekerUserId(seekerId);
+            doc.setSenderUserId(sender.userId());
+            doc.setSenderDisplayName(senderName);
+            doc.setBody(body.trim());
+            doc.setReadByRecipient(false);
+            doc.setCreatedAt(now);
+            chatMessageRepository.save(doc);
+        }
+
+        NotificationDocument notif = new NotificationDocument();
+        notif.setId(UUID.randomUUID().toString());
+        notif.setUserId(recipientId);
+        notif.setNotificationType("CHAT_MESSAGE_RECEIVED");
+        notif.setChannel("IN_APP");
+        notif.setStatus("UNREAD");
+        notif.setDeduplicationKey("chat:" + tid + ":" + now.toEpochMilli());
+        notif.setPayload(
+                Map.of(
+                        "threadId", tid,
+                        "listingId", listingId,
+                        "listingTitle", listing.getTitle(),
+                        "senderName", senderName));
+        notif.setSentAt(now);
+        notif.setCreatedAt(now);
+        notificationRepository.save(notif);
+
+        auditService.record(
+                sender.userId(),
+                "CHAT_MESSAGE_SENT",
+                "LISTING",
+                listingId,
+                Map.of("threadId", tid));
+
+        List<ListingChatMessageDocument> docs =
+                chatMessageRepository != null
+                        ? chatMessageRepository.findByThreadIdOrderByCreatedAtAsc(tid)
+                        : List.of();
+        return buildThreadView(tid, listingId, listing.getTitle(), ownerId, seekerId, sender.userId(), docs);
+    }
+
+    public List<ChatThreadView> listMyChats(String userId) {
+        if (chatMessageRepository == null) {
+            return List.of();
+        }
+        List<ListingChatMessageDocument> all =
+                chatMessageRepository.findByOwnerUserIdOrSeekerUserIdOrderByCreatedAtDesc(userId, userId);
+
+        Map<String, List<ListingChatMessageDocument>> grouped = new LinkedHashMap<>();
+        for (ListingChatMessageDocument m : all) {
+            grouped.computeIfAbsent(m.getThreadId(), k -> new ArrayList<>()).add(m);
+        }
+
+        List<ChatThreadView> views = new ArrayList<>();
+        for (Map.Entry<String, List<ListingChatMessageDocument>> entry : grouped.entrySet()) {
+            List<ListingChatMessageDocument> descList = entry.getValue();
+            List<ListingChatMessageDocument> ascList = new ArrayList<>(descList);
+            ascList.sort((a, b) -> a.getCreatedAt().compareTo(b.getCreatedAt()));
+            ListingChatMessageDocument latest = descList.get(0);
+            views.add(
+                    buildThreadView(
+                            entry.getKey(),
+                            latest.getListingId(),
+                            latest.getListingTitle(),
+                            latest.getOwnerUserId(),
+                            latest.getSeekerUserId(),
+                            userId,
+                            ascList));
+        }
+        return views;
+    }
+
+    private ChatThreadView buildThreadView(
+            String threadId,
+            String listingId,
+            String listingTitle,
+            String ownerId,
+            String seekerId,
+            String viewerId,
+            List<ListingChatMessageDocument> docs) {
+        String ownerName =
+                userRepository
+                        .findById(ownerId)
+                        .map(UserDocument::getDisplayName)
+                        .orElse("Listing Owner");
+        String seekerName =
+                userRepository
+                        .findById(seekerId)
+                        .map(UserDocument::getDisplayName)
+                        .orElse("Seeker");
+
+        long unread =
+                docs.stream()
+                        .filter(d -> !d.isReadByRecipient() && !viewerId.equals(d.getSenderUserId()))
+                        .count();
+        ListingChatMessageDocument last = docs.isEmpty() ? null : docs.get(docs.size() - 1);
+        List<ChatMessageDto> msgDtos =
+                docs.stream()
+                        .map(
+                                d ->
+                                        new ChatMessageDto(
+                                                d.getId(),
+                                                d.getThreadId(),
+                                                d.getListingId(),
+                                                d.getSenderUserId(),
+                                                d.getSenderDisplayName(),
+                                                d.getBody(),
+                                                d.getCreatedAt()))
+                        .toList();
+
+        return new ChatThreadView(
+                threadId,
+                listingId,
+                listingTitle,
+                ownerId,
+                ownerName,
+                seekerId,
+                seekerName,
+                unread,
+                last != null ? last.getBody() : null,
+                last != null ? last.getCreatedAt() : null,
+                msgDtos);
+    }
+
+    public static String threadId(String listingId, String seekerUserId, String ownerUserId) {
+        return listingId + ":" + seekerUserId + ":" + ownerUserId;
     }
 }

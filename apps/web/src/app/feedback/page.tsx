@@ -102,9 +102,9 @@ export default function AppFeedbackPage() {
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />
-      <main className="mx-auto max-w-5xl px-6 py-10">
+      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <span className="inline-block rounded-full bg-indigo-100 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wide text-indigo-700">
               RentMate Community
             </span>
@@ -115,9 +115,9 @@ export default function AppFeedbackPage() {
               Rate your experience with RentMate, suggest new features, or report issues to help us improve.
             </p>
           </div>
-          <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3">
+          <div className="flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 sm:w-auto">
             {data && data.averageRating !== null && data.averageRating !== undefined ? (
-              <div className="text-right">
+              <div className="text-left sm:text-right">
                 <p className="text-lg font-extrabold text-amber-600">
                   ★ {data.averageRating.toFixed(1)} / 5
                 </p>
@@ -127,7 +127,7 @@ export default function AppFeedbackPage() {
                 </p>
               </div>
             ) : (
-              <div className="text-right">
+              <div className="text-left sm:text-right">
                 <p className="text-sm font-semibold text-slate-700">No ratings yet</p>
                 <p className="text-[11px] text-slate-500">Be the first to review RentMate</p>
               </div>

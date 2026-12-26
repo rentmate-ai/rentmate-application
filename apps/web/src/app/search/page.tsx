@@ -425,10 +425,10 @@ function SearchPageContent() {
   );
 
   return (
-    <main className="mx-auto max-w-6xl px-6 py-8">
+    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">Explore Rentals Across India</h1>
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">Explore Rentals Across India</h1>
           <p className="text-xs text-slate-500">
             Search in natural language with AI or filter interactively by locality, category, budget, furnishing, and zero brokerage.
           </p>
@@ -465,7 +465,7 @@ function SearchPageContent() {
               <button
                 type="submit"
                 disabled={aiSearching || aiPrompt.trim().length < 2}
-                className="shrink-0 self-end rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:from-indigo-700 hover:to-violet-700 disabled:opacity-50"
+                className="w-full shrink-0 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:from-indigo-700 hover:to-violet-700 disabled:opacity-50 sm:w-auto sm:self-end"
               >
                 {aiSearching ? "Applying AI filters..." : "Search with AI ✨"}
               </button>
@@ -835,7 +835,7 @@ function SearchPageContent() {
       )}
 
       {compareIds.length >= 2 && (
-        <div className="fixed bottom-6 right-6 z-40 flex items-center gap-3 rounded-2xl bg-slate-900 px-5 py-3 text-sm text-white shadow-xl">
+        <div className="fixed bottom-4 left-4 right-4 z-40 flex items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-sm text-white shadow-xl sm:bottom-6 sm:left-auto sm:right-6 sm:px-5">
           <span>{compareIds.length} listings selected</span>
           <button
             type="button"

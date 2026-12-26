@@ -23,7 +23,7 @@ const USER_MENU_LINKS = [
   { href: "/my-listings", label: "My Listings & Drafts" },
   { href: "/saved", label: "Saved Posts" },
   { href: "/saved-searches", label: "Search Alerts" },
-  { href: "/inquiries", label: "Inquiries" },
+  { href: "/inquiries", label: "Messages & Inquiries" },
   { href: "/notifications", label: "Inbox" },
   { href: "/profile", label: "Profile" },
   { href: "/settings", label: "Settings" },
@@ -102,7 +102,7 @@ export function Navbar() {
             </span>
           </Link>
 
-          <div className="hidden items-center gap-1 md:flex">
+          <div className="hidden items-center gap-1 lg:flex">
             {PRIMARY_LINKS.map((item) => {
               const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
               return (
@@ -124,7 +124,7 @@ export function Navbar() {
           </div>
         </div>
 
-        <div className="hidden items-center gap-3 md:flex">
+        <div className="hidden items-center gap-2.5 lg:flex">
           {user && (user.roles?.includes("ADMIN") || user.roles?.includes("DATA_OPS")) && (
             <Link
               href="/admin"
@@ -223,7 +223,15 @@ export function Navbar() {
           )}
         </div>
 
-        <div className="flex items-center gap-2 md:hidden">
+        <div className="flex items-center gap-2 lg:hidden">
+          {user && (user.roles?.includes("ADMIN") || user.roles?.includes("DATA_OPS")) && (
+            <Link
+              href="/admin"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800"
+            >
+              🛡️ Admin
+            </Link>
+          )}
           <Link
             href="/post"
             className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
@@ -242,7 +250,7 @@ export function Navbar() {
       </div>
 
       {mobileOpen && (
-        <div className="border-t border-slate-200 bg-white px-4 py-3 md:hidden">
+        <div className="border-t border-slate-200 bg-white px-4 py-3 lg:hidden">
           <div className="flex flex-col gap-1">
             {PRIMARY_LINKS.map((item) => (
               <Link

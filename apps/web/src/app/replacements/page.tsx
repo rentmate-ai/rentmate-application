@@ -89,13 +89,13 @@ export default function ReplacementsPage() {
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />
-      <main className="mx-auto max-w-6xl px-6 py-10">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <span className="inline-block rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
               Transparent Match Scoring
             </span>
-            <h1 className="mt-2 text-3xl font-bold text-slate-900">
+            <h1 className="mt-2 text-2xl font-bold text-slate-900 sm:text-3xl">
               Replacement &amp; Flatmate Matching
             </h1>
             <p className="mt-1 text-sm text-slate-600">
@@ -113,10 +113,10 @@ export default function ReplacementsPage() {
         <ClientOnly>
           <form
             onSubmit={handleSubmit}
-            className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+            className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
           >
-            <div className="grid gap-3 md:grid-cols-6">
-              <div className="md:col-span-2">
+            <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-6">
+              <div className="sm:col-span-2">
                 <LocationAutocomplete
                   value={locationText}
                   onChange={(v) => {

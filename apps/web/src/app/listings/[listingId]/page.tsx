@@ -7,7 +7,7 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { Navbar } from "@/components/Navbar";
 import { aiRequest, ApiClientError, apiRequest, formatMoneyMinor, getStoredUser } from "@/lib/api";
 import { useFavorites } from "@/lib/useFavorites";
-import type { ListingDetail, ListingReviewsResponse } from "@/lib/types";
+import type { ListingChatThread, ListingDetail, ListingReviewsResponse } from "@/lib/types";
 
 const INQUIRY_TEMPLATES = [
   "Hi, is this place still available? I would love to schedule a visit this week.",
@@ -40,6 +40,11 @@ export default function ListingDetailPage() {
   const [revealedEmail, setRevealedEmail] = useState<string | null>(null);
 
   const [currentUser, setCurrentUser] = useState<ReturnType<typeof getStoredUser>>(null);
+  const [contactMode, setContactMode] = useState<"CHAT" | "INQUIRY">("CHAT");
+  const [chatThread, setChatThread] = useState<ListingChatThread | null>(null);
+  const [chatInput, setChatInput] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const [reviewsData, setReviewsData] = useState<ListingReviewsResponse | null>(null);
   const [reviewRating, setReviewRating] = useState<number | null>(5);
   const [reviewComment, setReviewComment] = useState("");
@@ -54,6 +59,12 @@ export default function ListingDetailPage() {
       .catch(() => {});
   }
 
+  function loadChatThread(listingId: string) {
+    apiRequest<ListingChatThread>(`/api/v1/listings/${listingId}/chat`)
+      .then(setChatThread)
+      .catch(() => {});
+  }
+
   useEffect(() => {
     if (!params.listingId) return;
     const user = getStoredUser();
@@ -62,17 +73,29 @@ export default function ListingDetailPage() {
       .then((data) => {
         setListing(data);
         setActiveImageIdx(0);
-        setIsOwner(
-          Boolean(
-            user && (user.id === data.ownerUserId || user.roles?.includes("ADMIN"))
-          )
+        const ownerCheck = Boolean(
+          user && (user.id === data.ownerUserId || user.roles?.includes("ADMIN"))
         );
+        setIsOwner(ownerCheck);
+        if (user && data.ownerUserId && user.id !== data.ownerUserId) {
+          loadChatThread(data.id);
+        }
       })
       .catch((err) =>
         setError(err instanceof ApiClientError ? err.message : "Listing not found.")
       );
     loadReviews(params.listingId);
   }, [params.listingId]);
+
+  useEffect(() => {
+    if (!listing || !currentUser || !listing.ownerUserId || currentUser.id === listing.ownerUserId) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      loadChatThread(listing.id);
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [listing, currentUser]);
 
   async function handleOwnerStatusAction(action: "mark-occupied" | "publish" | "pause") {
     if (!listing) return;
@@ -165,6 +188,27 @@ export default function ListingDetailPage() {
     }
   }
 
+  async function sendChatMessage(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (!listing || !chatInput.trim()) return;
+    setChatBusy(true);
+    setChatError(null);
+    try {
+      const updated = await apiRequest<ListingChatThread>(`/api/v1/listings/${listing.id}/chat`, {
+        method: "POST",
+        body: JSON.stringify({ message: chatInput.trim() }),
+      });
+      setChatThread(updated);
+      setChatInput("");
+    } catch (err) {
+      setChatError(
+        err instanceof ApiClientError ? err.message : "Please sign in to chat with the owner."
+      );
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
   async function submitInquiry() {
     if (!listing || !inquiryMessage.trim()) return;
     setInquiryStatus(null);
@@ -231,7 +275,7 @@ export default function ListingDetailPage() {
   return (
     <div className="min-h-screen bg-slate-50">
       <Navbar />
-      <main className="mx-auto max-w-5xl px-6 py-8">
+      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
         <div className="mb-4">
           <Link href="/search" className="text-xs font-semibold text-indigo-600 hover:underline">
             ← Back to Explore
@@ -360,7 +404,7 @@ export default function ListingDetailPage() {
                     </a>
                   </p>
                 )}
-                <h1 className="mt-3 text-3xl font-bold text-slate-900">{listing.title}</h1>
+                <h1 className="mt-3 break-words text-2xl font-bold text-slate-900 sm:text-3xl">{listing.title}</h1>
                 <p className="mt-1 text-sm text-slate-600">
                   {[
                     listing.buildingName,
@@ -395,7 +439,7 @@ export default function ListingDetailPage() {
                   );
                 })()}
               </div>
-              <div className="flex flex-col items-end gap-2 rounded-2xl border border-slate-200 bg-white px-6 py-4 text-right shadow-sm">
+              <div className="flex w-full flex-col items-start gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-left shadow-sm lg:w-auto lg:items-end lg:px-6 lg:text-right">
                 <div className="text-2xl font-bold text-slate-900">
                   {formatMoneyMinor(listing.rentMinor, listing.currency)}
                   <span className="text-sm font-normal text-slate-500">
@@ -468,7 +512,7 @@ export default function ListingDetailPage() {
                   <img
                     src={listing.images[activeImageIdx]?.url ?? listing.images[0].url}
                     alt={listing.title}
-                    className="h-80 w-full object-cover sm:h-96"
+                    className="h-56 w-full object-cover sm:h-80 lg:h-96"
                   />
                 </div>
                 {listing.images.length > 1 && (
@@ -478,7 +522,7 @@ export default function ListingDetailPage() {
                         key={img.id}
                         type="button"
                         onClick={() => setActiveImageIdx(idx)}
-                        className={`overflow-hidden rounded-xl border-2 transition ${
+                        className={`shrink-0 overflow-hidden rounded-xl border-2 transition ${
                           idx === activeImageIdx ? "border-indigo-600" : "border-transparent opacity-75 hover:opacity-100"
                         }`}
                       >
@@ -810,34 +854,171 @@ export default function ListingDetailPage() {
                 )}
 
                 <ClientOnly>
-                  <div className="space-y-2.5 border-t border-slate-100 pt-3">
-                    <div className="flex flex-wrap gap-1.5">
-                      {INQUIRY_TEMPLATES.map((tpl, i) => (
-                        <button
-                          key={tpl}
-                          type="button"
-                          onClick={() => setInquiryMessage(tpl)}
-                          className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                  <div className="space-y-3 border-t border-slate-100 pt-3">
+                    {currentUser && listing.ownerUserId === currentUser.id ? (
+                      <div className="rounded-xl bg-indigo-50 p-3 text-xs text-indigo-800">
+                        <p className="font-semibold">You are the owner of this post.</p>
+                        <Link
+                          href="/inquiries"
+                          className="mt-2 inline-block rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700"
                         >
-                          {i === 0 ? "Ask for visit" : i === 1 ? "Ask utilities" : "Express interest"}
-                        </button>
-                      ))}
-                    </div>
-                    <textarea
-                      rows={3}
-                      placeholder="Ask about availability, move-in date, or visit timing..."
-                      value={inquiryMessage}
-                      onChange={(e) => setInquiryMessage(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-indigo-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={submitInquiry}
-                      className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
-                    >
-                      Send Inquiry
-                    </button>
-                    {inquiryStatus && <p className="text-xs text-indigo-700">{inquiryStatus}</p>}
+                          Open Seeker Chats in Messages →
+                        </Link>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setContactMode("CHAT")}
+                            className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                              contactMode === "CHAT"
+                                ? "bg-indigo-600 text-white"
+                                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                            }`}
+                          >
+                            💬 Chat with Owner
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setContactMode("INQUIRY")}
+                            className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                              contactMode === "INQUIRY"
+                                ? "bg-slate-900 text-white"
+                                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                            }`}
+                          >
+                            📩 Quick Inquiry
+                          </button>
+                        </div>
+
+                        {contactMode === "CHAT" ? (
+                          <div className="space-y-2.5">
+                            {!currentUser ? (
+                              <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
+                                <Link
+                                  href="/auth/login"
+                                  className="font-semibold text-indigo-600 underline"
+                                >
+                                  Sign in
+                                </Link>{" "}
+                                to start a live 2-way chat with the owner.
+                              </div>
+                            ) : !listing.ownerUserId ? (
+                              <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
+                                This imported listing uses external contact details above.
+                              </p>
+                            ) : (
+                              <>
+                                <div className="max-h-60 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
+                                  {!chatThread || chatThread.messages.length === 0 ? (
+                                    <p className="text-center text-[11px] text-slate-500">
+                                      No messages yet. Say hi to {listing.ownerDisplayName ?? "the owner"}!
+                                    </p>
+                                  ) : (
+                                    chatThread.messages.map((m) => {
+                                      const mine = m.senderUserId === currentUser.id;
+                                      return (
+                                        <div
+                                          key={m.id}
+                                          className={`flex flex-col ${
+                                            mine ? "items-end" : "items-start"
+                                          }`}
+                                        >
+                                          <div
+                                            className={`max-w-[85%] break-words rounded-xl px-3 py-2 text-xs ${
+                                              mine
+                                                ? "bg-indigo-600 text-white"
+                                                : "border border-slate-200 bg-white text-slate-800"
+                                            }`}
+                                          >
+                                            <p>{m.body}</p>
+                                          </div>
+                                          <span className="mt-0.5 text-[10px] text-slate-400">
+                                            {mine ? "You" : m.senderDisplayName} ·{" "}
+                                            {new Date(m.createdAt).toLocaleTimeString([], {
+                                              hour: "2-digit",
+                                              minute: "2-digit",
+                                            })}
+                                          </span>
+                                        </div>
+                                      );
+                                    })
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap gap-1.5">
+                                  {INQUIRY_TEMPLATES.map((tpl, i) => (
+                                    <button
+                                      key={tpl}
+                                      type="button"
+                                      onClick={() => setChatInput(tpl)}
+                                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                                    >
+                                      {i === 0 ? "Ask for visit" : i === 1 ? "Ask utilities" : "Express interest"}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                <form onSubmit={sendChatMessage} className="flex gap-2">
+                                  <input
+                                    type="text"
+                                    placeholder="Message the owner..."
+                                    value={chatInput}
+                                    onChange={(e) => setChatInput(e.target.value)}
+                                    className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={chatBusy || !chatInput.trim()}
+                                    className="shrink-0 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                                  >
+                                    {chatBusy ? "..." : "Send"}
+                                  </button>
+                                </form>
+                                {chatError && <p className="text-xs text-red-600">{chatError}</p>}
+                                <Link
+                                  href="/inquiries"
+                                  className="inline-block text-[11px] font-semibold text-indigo-600 hover:underline"
+                                >
+                                  Open all chats in Messages →
+                                </Link>
+                              </>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {INQUIRY_TEMPLATES.map((tpl, i) => (
+                                <button
+                                  key={tpl}
+                                  type="button"
+                                  onClick={() => setInquiryMessage(tpl)}
+                                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                                >
+                                  {i === 0 ? "Ask for visit" : i === 1 ? "Ask utilities" : "Express interest"}
+                                </button>
+                              ))}
+                            </div>
+                            <textarea
+                              rows={3}
+                              placeholder="Ask about availability, move-in date, or visit timing..."
+                              value={inquiryMessage}
+                              onChange={(e) => setInquiryMessage(e.target.value)}
+                              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={submitInquiry}
+                              className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+                            >
+                              Send Inquiry
+                            </button>
+                            {inquiryStatus && <p className="text-xs text-indigo-700">{inquiryStatus}</p>}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 </ClientOnly>
 

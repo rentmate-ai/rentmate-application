@@ -1,5 +1,10 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
 
 export const metadata: Metadata = {
   title: "RentMate AI — Find Rooms, Flats & Flatmates Across India",
@@ -16,7 +21,7 @@ export default function RootLayout({
     <html lang="en-IN" suppressHydrationWarning>
       <body
         suppressHydrationWarning
-        className="min-h-screen bg-slate-50 text-slate-900 antialiased"
+        className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900 antialiased"
       >
         {children}
       </body>

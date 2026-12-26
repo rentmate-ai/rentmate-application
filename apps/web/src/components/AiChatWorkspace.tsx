@@ -273,8 +273,8 @@ export function AiChatWorkspace({ initialConversationId }: { initialConversation
   }
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-6 px-6 py-8 md:grid-cols-4">
-      <aside className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:col-span-1">
+    <div className="mx-auto grid max-w-6xl gap-4 px-4 py-6 sm:gap-6 sm:px-6 sm:py-8 md:grid-cols-4">
+      <aside className="max-h-56 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:col-span-1 md:max-h-none md:overflow-visible">
         <ClientOnly>
           <button
             type="button"
@@ -323,7 +323,7 @@ export function AiChatWorkspace({ initialConversationId }: { initialConversation
         )}
       </aside>
 
-      <section className="flex min-h-[580px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:col-span-3">
+      <section className="flex min-h-[460px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm sm:min-h-[580px] md:col-span-3">
         {renderFilterChips(activeFilters)}
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
@@ -359,7 +359,7 @@ export function AiChatWorkspace({ initialConversationId }: { initialConversation
               className={`animate-fade-in-up flex flex-col ${entry.role === "user" ? "items-end" : "items-start"}`}
             >
               <div
-                className={`max-w-2xl rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                className={`max-w-full break-words rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-2xl ${
                   entry.role === "user"
                     ? "whitespace-pre-line bg-indigo-600 text-white shadow-xs"
                     : "border border-slate-200 bg-slate-50 text-slate-800"

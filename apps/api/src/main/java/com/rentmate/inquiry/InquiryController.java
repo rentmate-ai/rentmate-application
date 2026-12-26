@@ -3,6 +3,7 @@ package com.rentmate.inquiry;
 import com.rentmate.auth.AuthenticatedUser;
 import com.rentmate.common.api.ApiResponse;
 import com.rentmate.common.api.RequestIdFilter;
+import com.rentmate.inquiry.InquiryService.ChatThreadView;
 import com.rentmate.inquiry.InquiryService.InquiryHistoryView;
 import com.rentmate.inquiry.InquiryService.InquiryResponse;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -26,6 +28,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class InquiryController {
 
     public record CreateInquiryRequest(@NotBlank @Size(min = 3, max = 1500) String message) {}
+
+    public record SendChatMessageRequest(
+            @NotBlank @Size(min = 1, max = 2000) String message, String seekerUserId) {}
 
     private final InquiryService inquiryService;
 
@@ -50,6 +55,36 @@ public class InquiryController {
             @AuthenticationPrincipal AuthenticatedUser principal, HttpServletRequest request) {
         return ApiResponse.ok(
                 inquiryService.getUserInquiries(principal.userId()), requestId(request));
+    }
+
+    @GetMapping("/listings/{listingId}/chat")
+    public ApiResponse<ChatThreadView> getListingChat(
+            @PathVariable String listingId,
+            @RequestParam(required = false) String seekerUserId,
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            HttpServletRequest request) {
+        return ApiResponse.ok(
+                inquiryService.getListingChat(listingId, principal, seekerUserId),
+                requestId(request));
+    }
+
+    @PostMapping("/listings/{listingId}/chat")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ApiResponse<ChatThreadView> sendListingChat(
+            @PathVariable String listingId,
+            @AuthenticationPrincipal AuthenticatedUser principal,
+            @Valid @RequestBody SendChatMessageRequest req,
+            HttpServletRequest request) {
+        return ApiResponse.ok(
+                inquiryService.sendListingChatMessage(
+                        listingId, principal, req.message(), req.seekerUserId()),
+                requestId(request));
+    }
+
+    @GetMapping("/users/me/chats")
+    public ApiResponse<List<ChatThreadView>> myChats(
+            @AuthenticationPrincipal AuthenticatedUser principal, HttpServletRequest request) {
+        return ApiResponse.ok(inquiryService.listMyChats(principal.userId()), requestId(request));
     }
 
     @GetMapping("/users/me/blocked-users")

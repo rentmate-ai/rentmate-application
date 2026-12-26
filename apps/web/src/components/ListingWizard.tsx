@@ -820,9 +820,9 @@ export function ListingWizard({ initial }: ListingWizardProps) {
           )}
         </ClientOnly>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
           <div className="mb-6 border-b border-slate-100 pb-4">
-            <div className="mb-4 grid grid-cols-4 gap-2">
+            <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
               {STEP_LABELS.map((item) => {
                 const isCurrent = step === item.id;
                 const isComplete = step > item.id || (item.id <= 2 && readyForExpress);

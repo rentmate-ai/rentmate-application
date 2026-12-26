@@ -481,3 +481,27 @@ export interface AdminIngestionRun {
   finishedAt?: string | null;
   errorSummary?: Record<string, unknown> | null;
 }
+
+export interface ListingChatMessage {
+  id: string;
+  threadId: string;
+  listingId: string;
+  senderUserId: string;
+  senderDisplayName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface ListingChatThread {
+  threadId: string;
+  listingId: string;
+  listingTitle: string;
+  ownerUserId: string;
+  ownerDisplayName: string;
+  seekerUserId: string;
+  seekerDisplayName: string;
+  unreadCount: number;
+  lastMessagePreview?: string | null;
+  lastMessageAt?: string | null;
+  messages: ListingChatMessage[];
+}
