@@ -1,0 +1,113 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import SearchPage from "./page";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+describe("SearchPage", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("resolves landmark queries like 'near amb mall' into geo-radius nearby search", async () => {
+    const mockListing = {
+      id: "l-kondapur",
+      listingType: "ENTIRE_PROPERTY",
+      title: "2BHK near Sarath City Mall Kondapur",
+      status: "ACTIVE",
+      sourceType: "USER_POSTED",
+      rentMinor: 2400000,
+      currency: "INR",
+      billingPeriod: "MONTHLY",
+      countryCode: "IN",
+      cityName: "Hyderabad",
+      localityName: "Kondapur",
+      furnishing: "FURNISHED",
+      occupancyType: "ANY",
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/search/suggestions")) {
+        return new Response(JSON.stringify({ data: [], meta: { requestId: "r-sug" } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/v1/ai/locations/resolve-nearby")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              landmarkLabel: "AMB Mall (Sarath City Capital Mall), Kondapur, Hyderabad",
+              city: "Hyderabad",
+              primaryLocality: "Kondapur",
+              nearbyLocalities: ["Kondapur", "Gachibowli", "HITEC City"],
+              latitude: 17.4581,
+              longitude: 78.3728,
+              suggestedRadiusKm: 5,
+              fallbackUsed: false,
+              modelUsed: "gemini:gemini-2.0-flash",
+            },
+            meta: { requestId: "r-geo" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/search/facets")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              totalActive: 1,
+              listingTypes: [],
+              furnishing: [],
+              cities: [{ key: "Hyderabad", count: 1 }],
+              brokerageTypes: [],
+            },
+            meta: { requestId: "r-fac" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("latitude=17.4581")) {
+        return new Response(
+          JSON.stringify({
+            data: { items: [mockListing], totalMatching: 1 },
+            meta: { requestId: "r-near", nextCursor: null },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: { items: [], totalMatching: 0 },
+          meta: { requestId: "r-init", nextCursor: null },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    render(<SearchPage />);
+
+    const input = screen.getByLabelText("Location search");
+    fireEvent.change(input, { target: { value: "near amb mall" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/AMB Mall \(Sarath City Capital Mall\), Kondapur, Hyderabad/i)).toBeDefined();
+      expect(screen.getByText("2BHK near Sarath City Mall Kondapur")).toBeDefined();
+    });
+
+    const geoCall = fetchMock.mock.calls.find(
+      ([u]) => typeof u === "string" && u.includes("latitude=17.4581") && u.includes("radiusKm=5")
+    );
+    expect(geoCall).toBeDefined();
+  });
+});

@@ -7,7 +7,7 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { ListingCard, ListingCardSkeleton } from "@/components/ListingCard";
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { Navbar } from "@/components/Navbar";
-import { ApiClientError, apiRequest, getStoredUser } from "@/lib/api";
+import { ApiClientError, aiRequest, apiRequest, getStoredUser } from "@/lib/api";
 import { useFavorites } from "@/lib/useFavorites";
 import type {
   BrokerageType,
@@ -15,6 +15,7 @@ import type {
   ListingSummary,
   ListingType,
   LocationSuggestion,
+  NearbyPlaceSuggestion,
   OccupancyType,
   SearchFacets,
   SearchResults,
@@ -64,6 +65,7 @@ function SearchPageContent() {
   const [facets, setFacets] = useState<SearchFacets | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [nearbyNote, setNearbyNote] = useState<string | null>(null);
 
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const { savedIds, toggleFavorite, feedback: favFeedback, clearFeedback } = useFavorites();
@@ -129,6 +131,64 @@ function SearchPageContent() {
     return qs;
   }
 
+  async function fetchSearchPage(qs: URLSearchParams) {
+    const res = await fetch(
+      `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080"}/api/v1/search/listings?${qs.toString()}`
+    );
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(json?.error?.message ?? "Search failed.");
+    }
+    return {
+      data: json.data as SearchResults,
+      nextCursor: (json.meta?.nextCursor as string | null | undefined) ?? null,
+    };
+  }
+
+  async function resolvePlaceForNearby(queryText: string): Promise<NearbyPlaceSuggestion | null> {
+    const trimmed = queryText.trim();
+    if (trimmed.length < 2) return null;
+
+    // 1. Try backend suggestions first (powered by Google Places API v1 + Atlas/fuzzy location index)
+    try {
+      const suggestions = await apiRequest<LocationSuggestion[]>(
+        `/api/v1/search/suggestions?q=${encodeURIComponent(trimmed)}&country=IN&limit=3`,
+        { auth: false }
+      );
+      const geoHit = suggestions.find((s) => s.latitude != null && s.longitude != null);
+      if (geoHit) {
+        return {
+          landmarkLabel: geoHit.label,
+          city: geoHit.cityName ?? geoHit.name,
+          primaryLocality: geoHit.type === "LOCALITY" ? geoHit.name : null,
+          nearbyLocalities: geoHit.type === "LOCALITY" ? [geoHit.name] : [],
+          latitude: geoHit.latitude ?? null,
+          longitude: geoHit.longitude ?? null,
+          suggestedRadiusKm: 5,
+          fallbackUsed: false,
+          modelUsed: geoHit.source ?? "google-places",
+        };
+      }
+    } catch {
+      // fall through to AI landmark resolver
+    }
+
+    // 2. Fallback: AI landmark resolver (for informal names or multi-locality areas)
+    try {
+      const resolved = await aiRequest<NearbyPlaceSuggestion>("/api/v1/ai/locations/resolve-nearby", {
+        auth: false,
+        method: "POST",
+        body: JSON.stringify({ query: trimmed }),
+      });
+      if (resolved && (resolved.latitude != null || resolved.nearbyLocalities.length > 0 || resolved.city)) {
+        return resolved;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
   async function runSearch(
     append = false,
     cursor?: string | null,
@@ -136,19 +196,120 @@ function SearchPageContent() {
   ) {
     setLoading(true);
     setError(null);
+    if (!append) {
+      setNearbyNote(null);
+    }
     try {
-      const qs = buildQueryParams(cursor, overrides);
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8080"}/api/v1/search/listings?${qs.toString()}`
+      const curLocText = (
+        overrides?.locationText !== undefined ? overrides.locationText : locationText
+      ).trim();
+      const curCity = overrides?.city !== undefined ? overrides.city : city;
+      const curLat = overrides?.latitude !== undefined ? overrides.latitude : latitude;
+      const curLng = overrides?.longitude !== undefined ? overrides.longitude : longitude;
+      const curRadius = overrides?.radiusKm !== undefined ? overrides.radiusKm : radiusKm;
+      const isProximityPhrase = /\b(near|nearby|around|close\s+to|next\s+to|opposite|opp\.?|beside|mall|metro|tech\s+park|hospital|signal|circle|campus|station)\b/i.test(
+        curLocText
       );
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json?.error?.message ?? "Search failed.");
+
+      // If user typed a landmark or "near ..." phrase without picking from autocomplete, resolve it first
+      let effectiveOverrides = overrides ? { ...overrides } : undefined;
+      let resolvedLandmark: NearbyPlaceSuggestion | null = null;
+      if (!append && !cursor && curLocText && curLat == null && (isProximityPhrase || curRadius !== "EXACT")) {
+        resolvedLandmark = await resolvePlaceForNearby(curLocText);
+        if (resolvedLandmark?.latitude != null && resolvedLandmark?.longitude != null) {
+          const nextRad =
+            curRadius !== "EXACT" ? curRadius : String(Math.round(resolvedLandmark.suggestedRadiusKm || 5));
+          setCity(resolvedLandmark.city ?? "");
+          setLatitude(resolvedLandmark.latitude);
+          setLongitude(resolvedLandmark.longitude);
+          setRadiusKm(nextRad);
+          effectiveOverrides = {
+            ...(effectiveOverrides ?? {}),
+            city: resolvedLandmark.city ?? "",
+            latitude: resolvedLandmark.latitude,
+            longitude: resolvedLandmark.longitude,
+            radiusKm: nextRad,
+          };
+          setNearbyNote(
+            `Showing listings within ${nextRad} km of ${resolvedLandmark.landmarkLabel}`
+          );
+        } else if (resolvedLandmark?.city && resolvedLandmark.nearbyLocalities.length > 0) {
+          const locs = resolvedLandmark.nearbyLocalities.join(", ");
+          setCity(resolvedLandmark.city);
+          setLocalities(locs);
+          effectiveOverrides = {
+            ...(effectiveOverrides ?? {}),
+            city: resolvedLandmark.city,
+            localities: locs,
+          };
+          setNearbyNote(
+            `Showing listings in nearby areas of ${resolvedLandmark.landmarkLabel} (${locs})`
+          );
+        }
       }
-      const data = json.data as SearchResults;
-      setItems((prev) => (append ? [...prev, ...data.items] : data.items));
-      setTotalMatching(data.totalMatching);
-      setNextCursor(json.meta?.nextCursor ?? null);
+
+      let qs = buildQueryParams(cursor, effectiveOverrides);
+      let result = await fetchSearchPage(qs);
+
+      // Automatic nearby fallback when exact query or tight radius returns 0 matches
+      if (!append && !cursor && result.data.totalMatching === 0 && (curLocText || curCity)) {
+        const place = resolvedLandmark ?? (curLocText ? await resolvePlaceForNearby(curLocText) : null);
+        if (place?.latitude != null && place?.longitude != null) {
+          const fallbackRadius =
+            curRadius === "5" || effectiveOverrides?.radiusKm === "5" ? "10" : "25";
+          const geoOverrides: Parameters<typeof buildQueryParams>[1] = {
+            ...(effectiveOverrides ?? {}),
+            city: place.city ?? curCity,
+            latitude: place.latitude,
+            longitude: place.longitude,
+            radiusKm: fallbackRadius,
+          };
+          const geoQs = buildQueryParams(null, geoOverrides);
+          const geoResult = await fetchSearchPage(geoQs);
+          if (geoResult.data.totalMatching > 0) {
+            qs = geoQs;
+            result = geoResult;
+            setCity(place.city ?? "");
+            setLatitude(place.latitude);
+            setLongitude(place.longitude);
+            setRadiusKm(fallbackRadius);
+            setNearbyNote(
+              `No exact matches for "${curLocText || curCity}"; showing listings within ${fallbackRadius} km of ${place.landmarkLabel}`
+            );
+          } else if (place.city && place.nearbyLocalities.length > 0) {
+            const areaOverrides: Parameters<typeof buildQueryParams>[1] = {
+              ...(effectiveOverrides ?? {}),
+              city: place.city,
+              localities: place.nearbyLocalities.join(", "),
+              latitude: null,
+              longitude: null,
+              radiusKm: "EXACT",
+            };
+            const areaQs = buildQueryParams(null, areaOverrides);
+            const areaResult = await fetchSearchPage(areaQs);
+            if (areaResult.data.totalMatching > 0) {
+              qs = areaQs;
+              result = areaResult;
+              setNearbyNote(
+                `Showing listings in areas near ${place.landmarkLabel}: ${place.nearbyLocalities.join(", ")}`
+              );
+            }
+          }
+        }
+      } else if (
+        !append &&
+        (effectiveOverrides?.latitude ?? curLat) != null &&
+        (effectiveOverrides?.radiusKm ?? curRadius) !== "EXACT" &&
+        !resolvedLandmark &&
+        curLocText
+      ) {
+        const activeRad = effectiveOverrides?.radiusKm ?? curRadius;
+        setNearbyNote(`Showing listings within ${activeRad} km of ${curLocText}`);
+      }
+
+      setItems((prev) => (append ? [...prev, ...result.data.items] : result.data.items));
+      setTotalMatching(result.data.totalMatching);
+      setNextCursor(result.nextCursor);
 
       if (!append) {
         apiRequest<SearchFacets>(`/api/v1/search/facets?${qs.toString()}`, { auth: false })
@@ -173,7 +334,7 @@ function SearchPageContent() {
     const nextLat = s.latitude ?? null;
     const nextLng = s.longitude ?? null;
     const nextRadius =
-      s.type === "GEOCODED_PLACE" && nextLat != null && nextLng != null ? "10" : "EXACT";
+      s.type === "GEOCODED_PLACE" && nextLat != null && nextLng != null ? "5" : "EXACT";
     setLocationText(s.label);
     setCity(nextCity);
     setLocalities(nextLocalities);
@@ -197,6 +358,7 @@ function SearchPageContent() {
     setLatitude(null);
     setLongitude(null);
     setRadiusKm("EXACT");
+    setNearbyNote(null);
     setListingType("");
     setMaxRentMajor("");
     setFurnishing("");
@@ -207,6 +369,9 @@ function SearchPageContent() {
       city: "",
       localities: "",
       locationText: "",
+      latitude: null,
+      longitude: null,
+      radiusKm: "EXACT",
       listingType: "",
       maxRentMajor: "",
       furnishing: "",
@@ -278,36 +443,58 @@ function SearchPageContent() {
 
       <ClientOnly>
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex flex-col gap-3 md:flex-row">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runSearch(false, null);
+            }}
+            className="flex flex-col gap-3 md:flex-row"
+          >
             <LocationAutocomplete
               value={locationText}
+              placeholder="City, locality, PIN code, or landmark (e.g. near AMB Mall, Koramangala)..."
               onChange={(val) => {
                 setLocationText(val);
+                setCity("");
+                setLocalities("");
+                setLatitude(null);
+                setLongitude(null);
                 if (!val) {
-                  setCity("");
-                  setLocalities("");
-                  setLatitude(null);
-                  setLongitude(null);
+                  setNearbyNote(null);
                 }
               }}
               onSelect={handleLocationSelect}
             />
+            <select
+              aria-label="Nearby radius"
+              value={radiusKm}
+              onChange={(e) => {
+                const next = e.target.value;
+                setRadiusKm(next);
+                void runSearch(false, null, { radiusKm: next });
+              }}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm md:w-44"
+            >
+              <option value="EXACT">Exact area / text</option>
+              <option value="5">Nearby: Within 5 km</option>
+              <option value="10">Nearby: Within 10 km</option>
+              <option value="25">Nearby: Within 25 km</option>
+            </select>
             <input
               type="number"
               min={0}
               placeholder="Max rent (INR)"
               value={maxRentMajor}
               onChange={(e) => setMaxRentMajor(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm md:w-40"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm md:w-36"
             />
             <button
-              type="button"
-              onClick={() => runSearch(false, null)}
+              type="submit"
               className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700"
             >
               Search
             </button>
-          </div>
+          </form>
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {CATEGORY_PILLS.map((pill) => {
@@ -401,23 +588,6 @@ function SearchPageContent() {
               <option value="DOUBLE">Double</option>
               <option value="TRIPLE">Triple</option>
             </select>
-            {latitude != null && longitude != null && (
-              <select
-                aria-label="Nearby radius"
-                value={radiusKm}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setRadiusKm(next);
-                  runSearch(false, null, { radiusKm: next });
-                }}
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5"
-              >
-                <option value="EXACT">Exact area</option>
-                <option value="5">Nearby (Within 5 km)</option>
-                <option value="10">Nearby (Within 10 km)</option>
-                <option value="25">Nearby (Within 25 km)</option>
-              </select>
-            )}
             <select
               value={sort}
               onChange={(e) => {
@@ -455,9 +625,10 @@ function SearchPageContent() {
         </div>
       </ClientOnly>
 
-      {(savedBanner || favFeedback) && (
-        <div className="mt-4 flex items-center justify-between rounded-xl bg-indigo-50 px-4 py-2 text-sm text-indigo-800">
+      {(nearbyNote || savedBanner || favFeedback) && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-indigo-50 px-4 py-2 text-sm text-indigo-800">
           <span>
+            {nearbyNote && <strong className="mr-2">📍 {nearbyNote}</strong>}
             {savedBanner || favFeedback}{" "}
             {favFeedback && !savedBanner && (
               <Link href="/saved" className="font-semibold underline">
@@ -468,6 +639,7 @@ function SearchPageContent() {
           <button
             type="button"
             onClick={() => {
+              setNearbyNote(null);
               setSavedBanner(null);
               clearFeedback();
             }}

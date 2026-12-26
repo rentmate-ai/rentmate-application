@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.bson.Document;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +22,10 @@ import org.springframework.stereotype.Service;
 public class LocationSearchService {
 
     private static final Logger log = LoggerFactory.getLogger(LocationSearchService.class);
+    private static final Pattern PROXIMITY_PREFIX_RE =
+            Pattern.compile(
+                    "^(?:near(?:by)?|around|close\\s+to|next\\s+to|opposite|opp\\.?|beside|in)\\s+",
+                    Pattern.CASE_INSENSITIVE);
 
     private final CityRepository cityRepository;
     private final LocalityRepository localityRepository;
@@ -47,7 +52,7 @@ public class LocationSearchService {
                 countryCode != null && !countryCode.isBlank()
                         ? countryCode.trim().toUpperCase(Locale.ROOT)
                         : "IN";
-        String query = rawQuery != null ? rawQuery.trim() : "";
+        String query = rawQuery != null ? PROXIMITY_PREFIX_RE.matcher(rawQuery.trim()).replaceFirst("").trim() : "";
         if (query.isEmpty()) {
             return List.of();
         }

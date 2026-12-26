@@ -11,6 +11,7 @@ from app.agents.filter_extractor import (
     determine_clarification,
     extract_filters_deterministic,
     merge_filters,
+    resolve_nearby_place_deterministic,
 )
 from app.agents.listing_draft_extractor import (
     VALID_AMENITIES,
@@ -23,6 +24,7 @@ from app.agents.models import (
     AlertDraftSuggestion,
     FilterExtractionResult,
     ListingDraftSuggestion,
+    NearbyPlaceSuggestion,
     SearchFilters,
 )
 from app.config import settings
@@ -32,6 +34,7 @@ from app.prompts.search_prompts import (
     ALERT_DRAFT_SYSTEM_PROMPT,
     FILTER_EXTRACTION_SYSTEM_PROMPT,
     GROUNDED_RESPONSE_SYSTEM_PROMPT,
+    NEARBY_LANDMARK_SYSTEM_PROMPT,
 )
 
 logger = logging.getLogger(__name__)
@@ -249,6 +252,91 @@ class LLMService:
         except Exception as exc:
             logger.warning("LLM listing draft generation failed, using deterministic fallback: %s", exc)
             return baseline
+
+    async def resolve_nearby_place(
+        self, query: str, backend_tools: Optional[Any] = None
+    ) -> NearbyPlaceSuggestion:
+        """Resolves an Indian landmark/mall/metro/locality into structured nearby areas + grounded coordinates."""
+        clean_query = sanitize_untrusted_text(query, 300)
+        suggestion = resolve_nearby_place_deterministic(clean_query)
+
+        if self.has_live_key():
+            try:
+                raw_json = await self._call_json_completion(
+                    NEARBY_LANDMARK_SYSTEM_PROMPT,
+                    json.dumps({"locationQuery": clean_query}),
+                )
+                cleaned_json = raw_json.strip()
+                if cleaned_json.startswith("```"):
+                    cleaned_json = cleaned_json.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                parsed = json.loads(cleaned_json)
+                if isinstance(parsed, list) and parsed:
+                    parsed = parsed[0]
+                if isinstance(parsed, dict):
+                    nearby_list = [
+                        str(x).strip()
+                        for x in (parsed.get("nearbyLocalities") or [])
+                        if str(x).strip()
+                    ]
+                    primary = str(parsed.get("primaryLocality") or "").strip() or (
+                        nearby_list[0] if nearby_list else suggestion.primaryLocality
+                    )
+                    city = str(parsed.get("city") or "").strip() or suggestion.city
+                    label = (
+                        str(parsed.get("landmarkLabel") or "").strip()
+                        or suggestion.landmarkLabel
+                    )
+                    geo_q = (
+                        str(parsed.get("geocoderQuery") or "").strip()
+                        or (f"{primary}, {city}" if primary and city else city or clean_query)
+                    )
+                    radius_raw = parsed.get("suggestedRadiusKm")
+                    try:
+                        radius_val = min(25.0, max(2.0, float(radius_raw))) if radius_raw else 5.0
+                    except (TypeError, ValueError):
+                        radius_val = 5.0
+                    suggestion = NearbyPlaceSuggestion(
+                        landmarkLabel=label,
+                        city=city,
+                        primaryLocality=primary,
+                        nearbyLocalities=nearby_list or ([primary] if primary else suggestion.nearbyLocalities),
+                        geocoderQuery=geo_q,
+                        latitude=suggestion.latitude,
+                        longitude=suggestion.longitude,
+                        suggestedRadiusKm=radius_val,
+                        fallbackUsed=False,
+                        modelUsed=f"{self.provider}:{self.model}",
+                    )
+            except Exception as exc:
+                logger.warning("LLM nearby landmark resolution failed, using fallback: %s", exc)
+
+        # Ground coordinates from backend geocoder / MongoDB location index whenever available
+        if backend_tools is not None and (suggestion.latitude is None or suggestion.longitude is None):
+            candidates = [
+                suggestion.geocoderQuery or "",
+                (
+                    f"{suggestion.primaryLocality}, {suggestion.city}"
+                    if suggestion.primaryLocality and suggestion.city
+                    else ""
+                ),
+                suggestion.city or "",
+            ]
+            for cand in candidates:
+                cand = cand.strip()
+                if len(cand) < 2:
+                    continue
+                try:
+                    hits = await backend_tools.get_location_suggestions(cand, "IN", limit=1)
+                    if hits and hits[0].get("latitude") is not None and hits[0].get("longitude") is not None:
+                        suggestion.latitude = float(hits[0]["latitude"])
+                        suggestion.longitude = float(hits[0]["longitude"])
+                        if not suggestion.city and hits[0].get("cityName"):
+                            suggestion.city = hits[0]["cityName"]
+                        break
+                except Exception:
+                    pass
+
+        return suggestion
 
     async def generate_alert_draft(
         self, prompt: str, backend_tools: Optional[Any] = None

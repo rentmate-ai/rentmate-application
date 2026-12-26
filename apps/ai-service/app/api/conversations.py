@@ -47,6 +47,10 @@ class GenerateAlertDraftRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=1000)
 
 
+class ResolveNearbyRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=300)
+
+
 def _request_id(request: Request) -> str:
     return request.headers.get("X-Request-Id", str(uuid.uuid4()))
 
@@ -246,3 +250,13 @@ async def generate_alert_draft(
 ) -> dict[str, Any]:
     draft = await orchestrator.generate_alert_draft(req.prompt)
     return {"data": draft.model_dump(), "meta": {"requestId": _request_id(request)}}
+
+
+@router.post("/locations/resolve-nearby")
+async def resolve_nearby_location(
+    req: ResolveNearbyRequest,
+    request: Request,
+    _: Optional[AuthenticatedUser] = Depends(optional_user),
+) -> dict[str, Any]:
+    place = await orchestrator.resolve_nearby_place(req.query)
+    return {"data": place.model_dump(), "meta": {"requestId": _request_id(request)}}

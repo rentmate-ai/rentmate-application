@@ -122,5 +122,9 @@ class LocationSearchServiceTest {
         assertThat(results).hasSize(1);
         assertThat(results.get(0).cityName()).isEqualTo("Udupi");
         verify(cityRepository).save(any(CityDocument.class));
+
+        List<LocationSuggestionDto> nearResults = service.suggest("near Gachibowli", "IN", 5);
+        assertThat(nearResults).isNotEmpty();
+        assertThat(nearResults.get(0).name()).isEqualTo("Gachibowli");
     }
 }

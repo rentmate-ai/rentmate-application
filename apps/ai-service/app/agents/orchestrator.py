@@ -5,7 +5,12 @@ import uuid
 
 from pymongo.database import Database
 
-from app.agents.models import AlertDraftSuggestion, ChatTurnResponse, SearchFilters
+from app.agents.models import (
+    AlertDraftSuggestion,
+    ChatTurnResponse,
+    NearbyPlaceSuggestion,
+    SearchFilters,
+)
 from app.embeddings.vector_service import VectorSearchService
 from app.policies.guardrails import (
     detect_prompt_injection,
@@ -122,6 +127,15 @@ class AiSearchOrchestrator:
             },
         )
         return turn
+
+    async def resolve_nearby_place(self, query: str) -> NearbyPlaceSuggestion:
+        if detect_prompt_injection(query):
+            return NearbyPlaceSuggestion(
+                landmarkLabel="India",
+                fallbackUsed=False,
+                modelUsed="policy-guardrail",
+            )
+        return await self.llm.resolve_nearby_place(query, backend_tools=self.tools)
 
     async def generate_alert_draft(self, prompt: str) -> AlertDraftSuggestion:
         if detect_prompt_injection(prompt):
@@ -301,22 +315,42 @@ class AiSearchOrchestrator:
                     f"No exact {', '.join(t.replace('_', ' ').lower() for t in filters.listingTypes)} matched at {loc_label}; showing other active options in {loc_label}.",
                 )
 
-        # Stage 3: True geo-radius nearby search (10 km -> 25 km)
+        # Stage 3: True geo-radius nearby search (5 km -> 10 km -> 25 km), including landmark resolution
         has_sub_location = bool(filters.localities or filters.q or location_query)
         wants_nearby = bool(re.search(r"\b(near|nearby|around)\b", user_message, re.I))
-        if has_sub_location or wants_nearby:
-            clean_sub = re.sub(
-                r"\b(?:society|socienty|socity|apartments|apartment|apts|apt|residency|enclave|towers|tower)\b",
-                "",
-                " ".join([*(filters.localities or []), filters.q or location_query or ""]).strip(),
-                flags=re.I,
-            ).strip()
+        if has_sub_location or wants_nearby or (filters.latitude is not None and filters.longitude is not None):
+            clean_parts: list[str] = []
+            for p in [*(filters.localities or []), filters.q or location_query or ""]:
+                p_clean = re.sub(
+                    r"\b(?:society|socienty|socity|apartments|apartment|apts|apt|residency|enclave|towers|tower)\b",
+                    "",
+                    p,
+                    flags=re.I,
+                ).strip()
+                if p_clean and p_clean.lower() not in [c.lower() for c in clean_parts]:
+                    clean_parts.append(p_clean)
+            clean_sub = " ".join(clean_parts).strip()
+            resolved_landmark = None
+            if wants_nearby or (clean_sub and (filters.latitude is None or filters.longitude is None)):
+                try:
+                    landmark_query = (
+                        f"{clean_sub} {filters.city or ''}".strip() if clean_sub else user_message
+                    )
+                    resolved_landmark = await self.resolve_nearby_place(landmark_query)
+                    if resolved_landmark.city and not filters.city:
+                        filters.city = resolved_landmark.city
+                    if resolved_landmark.landmarkLabel and not resolved_landmark.fallbackUsed:
+                        loc_label = resolved_landmark.landmarkLabel
+                except Exception:
+                    resolved_landmark = None
+
+            lat: Optional[float] = filters.latitude or (resolved_landmark.latitude if resolved_landmark else None)
+            lng: Optional[float] = filters.longitude or (resolved_landmark.longitude if resolved_landmark else None)
             geo_queries = [
+                (resolved_landmark.geocoderQuery if resolved_landmark else "") or "",
                 " ".join(p for p in [clean_sub, filters.city] if p).strip(),
                 filters.city or "",
             ]
-            lat: Optional[float] = filters.latitude
-            lng: Optional[float] = filters.longitude
             for gq in geo_queries:
                 if lat is not None and lng is not None:
                     break
@@ -333,7 +367,8 @@ class AiSearchOrchestrator:
                     pass
 
             if lat is not None and lng is not None:
-                for radius in (10.0, 25.0):
+                radii = (5.0, 10.0, 25.0) if wants_nearby else (10.0, 25.0)
+                for radius in radii:
                     geo_filter = filters.model_copy(deep=True)
                     geo_filter.localities = []
                     geo_filter.q = None
@@ -355,6 +390,22 @@ class AiSearchOrchestrator:
                                 res_any,
                                 f"No exact listings matched inside {loc_label}; showing active options within {int(radius)} km nearby.",
                             )
+
+            # Fallback to nearby localities resolved for the landmark when listings lack coordinates
+            if resolved_landmark and resolved_landmark.nearbyLocalities:
+                area_filter = filters.model_copy(deep=True)
+                area_filter.city = resolved_landmark.city or area_filter.city
+                area_filter.localities = resolved_landmark.nearbyLocalities
+                area_filter.q = None
+                area_filter.latitude = None
+                area_filter.longitude = None
+                area_filter.radiusKm = None
+                area_res = await self.tools.search_listings(area_filter, limit=10)
+                if area_res.get("items"):
+                    return (
+                        area_res,
+                        f"Showing listings in areas closest to {loc_label} ({', '.join(resolved_landmark.nearbyLocalities)}).",
+                    )
 
         # Stage 4: City-wide nearby fallback (for listings without coordinates)
         if filters.city and has_sub_location:

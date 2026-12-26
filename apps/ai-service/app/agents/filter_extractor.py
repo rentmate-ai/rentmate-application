@@ -7,6 +7,7 @@ from app.agents.models import (
     FilterExtractionResult,
     FurnishingType,
     ListingType,
+    NearbyPlaceSuggestion,
     OccupancyType,
     SearchFilters,
 )
@@ -89,6 +90,164 @@ KNOWN_LOCALITIES: dict[str, tuple[str, str]] = {
     "omr": ("OMR Thoraipakkam", "Chennai"),
 }
 
+# Popular Indian malls, tech parks, signals & transit landmarks:
+# key -> (landmarkLabel, city, primaryLocality, nearbyLocalities, lat, lng, radiusKm)
+KNOWN_LANDMARKS: dict[str, tuple[str, str, str, list[str], float, float, float]] = {
+    "amb mall": (
+        "AMB Mall (Sarath City Capital Mall), Kondapur, Hyderabad",
+        "Hyderabad",
+        "Kondapur",
+        ["Kondapur", "Gachibowli", "HITEC City"],
+        17.4581,
+        78.3728,
+        5.0,
+    ),
+    "amb cinemas": (
+        "AMB Cinemas (Sarath City Capital Mall), Kondapur, Hyderabad",
+        "Hyderabad",
+        "Kondapur",
+        ["Kondapur", "Gachibowli", "HITEC City"],
+        17.4581,
+        78.3728,
+        5.0,
+    ),
+    "sarath city": (
+        "Sarath City Capital Mall (AMB Mall), Kondapur, Hyderabad",
+        "Hyderabad",
+        "Kondapur",
+        ["Kondapur", "Gachibowli", "HITEC City"],
+        17.4581,
+        78.3728,
+        5.0,
+    ),
+    "inorbit mall": (
+        "Inorbit Mall, HITEC City, Hyderabad",
+        "Hyderabad",
+        "HITEC City",
+        ["HITEC City", "Madhapur", "Gachibowli"],
+        17.4352,
+        78.3867,
+        5.0,
+    ),
+    "mindspace": (
+        "Mindspace IT Park, HITEC City, Hyderabad",
+        "Hyderabad",
+        "HITEC City",
+        ["HITEC City", "Gachibowli", "Kondapur"],
+        17.4416,
+        78.3806,
+        5.0,
+    ),
+    "cyber towers": (
+        "Cyber Towers, HITEC City, Hyderabad",
+        "Hyderabad",
+        "HITEC City",
+        ["HITEC City", "Kondapur", "Madhapur"],
+        17.4504,
+        78.3812,
+        5.0,
+    ),
+    "ikea hyderabad": (
+        "IKEA Hyderabad, Raidurg / HITEC City",
+        "Hyderabad",
+        "HITEC City",
+        ["HITEC City", "Gachibowli", "Kondapur"],
+        17.4391,
+        78.3753,
+        5.0,
+    ),
+    "continental hospital": (
+        "Continental Hospitals, Financial District, Hyderabad",
+        "Hyderabad",
+        "Financial District",
+        ["Financial District", "Nanakramguda", "Gachibowli"],
+        17.4176,
+        78.3398,
+        5.0,
+    ),
+    "wipro circle": (
+        "Wipro Circle, Financial District, Hyderabad",
+        "Hyderabad",
+        "Financial District",
+        ["Financial District", "Nanakramguda", "Gachibowli"],
+        17.4235,
+        78.3422,
+        5.0,
+    ),
+    "dlf cyberhub": (
+        "DLF CyberHub, Gurugram",
+        "Gurugram",
+        "DLF Cyber City",
+        ["DLF Cyber City", "MG Road", "Udyog Vihar"],
+        28.4950,
+        77.0895,
+        5.0,
+    ),
+    "cyberhub": (
+        "DLF CyberHub, Gurugram",
+        "Gurugram",
+        "DLF Cyber City",
+        ["DLF Cyber City", "MG Road", "Udyog Vihar"],
+        28.4950,
+        77.0895,
+        5.0,
+    ),
+    "manyata tech park": (
+        "Manyata Tech Park, Bengaluru",
+        "Bengaluru",
+        "Nagawara",
+        ["Nagawara", "Hebbal", "HBR Layout"],
+        13.0458,
+        77.6203,
+        5.0,
+    ),
+    "sony signal": (
+        "Sony World Signal, Koramangala, Bengaluru",
+        "Bengaluru",
+        "Koramangala",
+        ["Koramangala", "Indiranagar", "HSR Layout"],
+        12.9367,
+        77.6267,
+        5.0,
+    ),
+    "sony world": (
+        "Sony World Signal, Koramangala, Bengaluru",
+        "Bengaluru",
+        "Koramangala",
+        ["Koramangala", "Indiranagar", "HSR Layout"],
+        12.9367,
+        77.6267,
+        5.0,
+    ),
+    "ecospace": (
+        "RMZ Ecospace, Bellandur, Bengaluru",
+        "Bengaluru",
+        "Bellandur",
+        ["Bellandur", "Marathahalli", "Sarjapur Road"],
+        12.9279,
+        77.6808,
+        5.0,
+    ),
+    "phoenix marketcity": (
+        "Phoenix Marketcity, Whitefield, Bengaluru",
+        "Bengaluru",
+        "Whitefield",
+        ["Whitefield", "KR Puram", "Mahadevapura"],
+        12.9975,
+        77.6968,
+        5.0,
+    ),
+    "itpl": (
+        "ITPL, Whitefield, Bengaluru",
+        "Bengaluru",
+        "Whitefield",
+        ["Whitefield", "Marathahalli"],
+        12.9866,
+        77.7366,
+        5.0,
+    ),
+}
+
 AMENITY_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bwifi\b|\bwi-fi\b|\binternet\b", re.I), "WIFI"),
     (re.compile(r"\battached\s+bath(?:room)?\b|\bprivate\s+bath\b", re.I), "ATTACHED_BATHROOM"),
@@ -163,6 +322,22 @@ def extract_filters_deterministic(
             if not detected_city:
                 detected_city = parent_city
 
+    # Known Indian landmark / mall / tech park detection (e.g. "near AMB Mall")
+    landmark_lat: Optional[float] = None
+    landmark_lng: Optional[float] = None
+    landmark_radius: Optional[float] = None
+    for lm_key, (_label, lm_city, _primary, lm_nearby, lm_lat, lm_lng, lm_rad) in KNOWN_LANDMARKS.items():
+        if re.search(rf"\b{re.escape(lm_key)}\b", lower):
+            if not detected_city:
+                detected_city = lm_city
+            for loc in lm_nearby:
+                if loc not in detected_localities:
+                    detected_localities.append(loc)
+            landmark_lat = lm_lat
+            landmark_lng = lm_lng
+            landmark_radius = lm_rad
+            break
+
     location_query: Optional[str] = None
     if not detected_localities:
         for m in IN_LOCATION_RE.finditer(text):
@@ -185,6 +360,10 @@ def extract_filters_deterministic(
         delta.city = detected_city
     if detected_localities:
         delta.localities = detected_localities
+    if landmark_lat is not None and landmark_lng is not None:
+        delta.latitude = landmark_lat
+        delta.longitude = landmark_lng
+        delta.radiusKm = landmark_radius or 5.0
 
     # Listing types
     listing_types: list[ListingType] = []
@@ -448,6 +627,65 @@ def build_alert_draft_deterministic(prompt: str) -> AlertDraftSuggestion:
         summaryTags=build_alert_summary_tags(filters),
         customPrompt=prompt.strip()[:500] or None,
         notificationEnabled=True,
+        fallbackUsed=True,
+        modelUsed="deterministic-fallback",
+    )
+
+
+PROXIMITY_CLEAN_RE = re.compile(
+    r"^(?:near(?:by)?|around|close\s+to|next\s+to|opposite|opp\.?|beside|in)\s+",
+    re.I,
+)
+
+
+def resolve_nearby_place_deterministic(raw_query: str) -> NearbyPlaceSuggestion:
+    cleaned = PROXIMITY_CLEAN_RE.sub("", (raw_query or "").strip()).strip(" ,.-")
+    lower = cleaned.lower()
+
+    for lm_key, (label, city, primary, nearby, lat, lng, radius) in KNOWN_LANDMARKS.items():
+        if lm_key in lower:
+            return NearbyPlaceSuggestion(
+                landmarkLabel=label,
+                city=city,
+                primaryLocality=primary,
+                nearbyLocalities=list(nearby),
+                geocoderQuery=f"{primary}, {city}",
+                latitude=lat,
+                longitude=lng,
+                suggestedRadiusKm=radius,
+                fallbackUsed=True,
+                modelUsed="deterministic-fallback",
+            )
+
+    extraction = extract_filters_deterministic(raw_query, None)
+    f = extraction.filters
+    place_name = (
+        (f.localities[0] if f.localities else None)
+        or extraction.locationQuery
+        or cleaned
+        or f.city
+        or "India"
+    )
+    city_name = f.city or ""
+    if city_name and place_name.lower() != city_name.lower():
+        if city_name.lower() in place_name.lower():
+            geo_query = place_name
+            label = place_name
+        else:
+            geo_query = f"{place_name}, {city_name}"
+            label = f"{place_name}, {city_name}"
+    else:
+        geo_query = city_name or place_name
+        label = geo_query
+    return NearbyPlaceSuggestion(
+        landmarkLabel=label,
+        city=f.city,
+        primaryLocality=f.localities[0] if f.localities else (extraction.locationQuery or None),
+        nearbyLocalities=list(f.localities),
+        geocoderQuery=geo_query,
+        latitude=f.latitude,
+        longitude=f.longitude,
+        suggestedRadiusKm=5.0,
         fallbackUsed=True,
         modelUsed="deterministic-fallback",
     )

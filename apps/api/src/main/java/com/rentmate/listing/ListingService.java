@@ -122,7 +122,8 @@ public class ListingService {
                         req.longitude(),
                         country,
                         req.cityName(),
-                        req.localityName());
+                        req.localityName(),
+                        req.buildingName());
 
         PropertyDocument property = new PropertyDocument();
         property.setId(UUID.randomUUID().toString());
@@ -844,25 +845,34 @@ public class ListingService {
             Double longitude,
             String countryCode,
             String cityName,
-            String localityName) {
+            String localityName,
+            String buildingName) {
         GeoJsonPoint explicit = toGeoJsonPoint(latitude, longitude);
         if (explicit != null || locationSearchService == null) {
             return explicit;
         }
-        String query =
-                localityName != null && !localityName.isBlank()
-                        ? localityName + ", " + cityName
-                        : cityName;
-        List<LocationSuggestionDto> suggestions =
-                locationSearchService.suggest(query, countryCode, 1);
-        if (suggestions.isEmpty() && localityName != null && !localityName.isBlank()) {
-            suggestions = locationSearchService.suggest(cityName, countryCode, 1);
+        List<String> queries = new ArrayList<>();
+        if (buildingName != null && !buildingName.isBlank()) {
+            String bq =
+                    localityName != null && !localityName.isBlank()
+                            ? buildingName.trim() + ", " + localityName.trim() + ", " + cityName
+                            : buildingName.trim() + ", " + cityName;
+            queries.add(bq);
         }
-        if (!suggestions.isEmpty()
-                && suggestions.get(0).latitude() != null
-                && suggestions.get(0).longitude() != null) {
-            return new GeoJsonPoint(
-                    suggestions.get(0).longitude(), suggestions.get(0).latitude());
+        if (localityName != null && !localityName.isBlank()) {
+            queries.add(localityName.trim() + ", " + cityName);
+        }
+        queries.add(cityName);
+
+        for (String q : queries) {
+            List<LocationSuggestionDto> suggestions =
+                    locationSearchService.suggest(q, countryCode, 1);
+            if (!suggestions.isEmpty()
+                    && suggestions.get(0).latitude() != null
+                    && suggestions.get(0).longitude() != null) {
+                return new GeoJsonPoint(
+                        suggestions.get(0).longitude(), suggestions.get(0).latitude());
+            }
         }
         return null;
     }

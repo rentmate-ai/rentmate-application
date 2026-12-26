@@ -608,6 +608,10 @@ export function ListingWizard({ initial }: ListingWizardProps) {
             }
           );
 
+          if (!presign.uploadUrl || !presign.uploadUrl.startsWith("http")) {
+            throw new Error("DIRECT_UPLOAD_REQUIRED");
+          }
+
           const putRes = await fetch(presign.uploadUrl, {
             method: "PUT",
             headers: { "Content-Type": file.type },

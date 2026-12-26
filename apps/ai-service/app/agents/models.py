@@ -118,3 +118,16 @@ class AlertDraftSuggestion(BaseModel):
     notificationEnabled: bool = True
     fallbackUsed: bool = False
     modelUsed: str = "deterministic-fallback"
+
+
+class NearbyPlaceSuggestion(BaseModel):
+    landmarkLabel: str
+    city: Optional[str] = None
+    primaryLocality: Optional[str] = None
+    nearbyLocalities: list[str] = Field(default_factory=list)
+    geocoderQuery: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    suggestedRadiusKm: float = 5.0
+    fallbackUsed: bool = False
+    modelUsed: str = "deterministic-fallback"

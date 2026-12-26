@@ -246,6 +246,19 @@ export interface AlertDraftSuggestion {
   modelUsed: string;
 }
 
+export interface NearbyPlaceSuggestion {
+  landmarkLabel: string;
+  city?: string | null;
+  primaryLocality?: string | null;
+  nearbyLocalities: string[];
+  geocoderQuery?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  suggestedRadiusKm: number;
+  fallbackUsed: boolean;
+  modelUsed: string;
+}
+
 export interface RecommendedListing {
   listing: ListingSummary;
   matchReasons: string[];

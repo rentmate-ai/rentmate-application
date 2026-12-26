@@ -43,3 +43,26 @@ def test_followup_refinement_preserves_prior_constraints():
     assert turn3.filters.city == "Pune"
     assert turn3.filters.maxRentMinor is None
     assert turn3.filters.amenities == []
+
+
+def test_landmark_and_nearby_resolution_for_amb_mall():
+    res = extract_filters_deterministic("2bhk near amb mall under 30k")
+    assert res.filters.city == "Hyderabad"
+    assert "Kondapur" in res.filters.localities
+    assert res.filters.latitude is not None
+    assert res.filters.longitude is not None
+    assert res.filters.radiusKm == 5.0
+    assert res.filters.maxRentMinor == 3000000
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    resp = client.post("/api/v1/ai/locations/resolve-nearby", json={"query": "near amb mall"})
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["city"] == "Hyderabad"
+    assert data["primaryLocality"] in {"Kondapur", "Gachibowli", "HITEC City"}
+    assert any(loc in data["nearbyLocalities"] for loc in ("Kondapur", "Gachibowli", "HITEC City"))
+    assert data["latitude"] is not None
+    assert data["longitude"] is not None
