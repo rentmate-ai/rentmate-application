@@ -1,0 +1,718 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { ClientOnly } from "@/components/ClientOnly";
+import { Navbar } from "@/components/Navbar";
+import { aiRequest, ApiClientError, apiRequest, formatMoneyMinor, getStoredUser } from "@/lib/api";
+import { useFavorites } from "@/lib/useFavorites";
+import type { ListingDetail } from "@/lib/types";
+
+const INQUIRY_TEMPLATES = [
+  "Hi, is this place still available? I would love to schedule a visit this week.",
+  "Hello! Could you share what utilities (Wi-Fi, maid, electricity) are included in the rent?",
+  "Hi, I am looking to move in soon and fit the profile. Can we connect?",
+];
+
+export default function ListingDetailPage() {
+  const params = useParams<{ listingId: string }>();
+  const router = useRouter();
+  const [listing, setListing] = useState<ListingDetail | null>(null);
+  const [isOwner, setIsOwner] = useState(false);
+  const [ownerBusy, setOwnerBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [ownerMsg, setOwnerMsg] = useState<string | null>(null);
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const { savedIds, toggleFavorite: toggleFavHook, feedback: saveMsg } = useFavorites();
+  const saved = Boolean(listing && savedIds[listing.id]);
+  const [matchReasons, setMatchReasons] = useState<string[] | null>(null);
+  const [explaining, setExplaining] = useState(false);
+
+  const [reportReason, setReportReason] = useState("UNAVAILABLE");
+  const [reportDesc, setReportDesc] = useState("");
+  const [reportMsg, setReportMsg] = useState<string | null>(null);
+  const [showReport, setShowReport] = useState(false);
+
+  const [inquiryMessage, setInquiryMessage] = useState("");
+  const [inquiryStatus, setInquiryStatus] = useState<string | null>(null);
+  const [revealedEmail, setRevealedEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!params.listingId) return;
+    apiRequest<ListingDetail>(`/api/v1/listings/${params.listingId}`)
+      .then((data) => {
+        setListing(data);
+        setActiveImageIdx(0);
+        const user = getStoredUser();
+        setIsOwner(
+          Boolean(
+            user && (user.id === data.ownerUserId || user.roles?.includes("ADMIN"))
+          )
+        );
+      })
+      .catch((err) =>
+        setError(err instanceof ApiClientError ? err.message : "Listing not found.")
+      );
+  }, [params.listingId]);
+
+  async function handleOwnerStatusAction(action: "mark-occupied" | "publish" | "pause") {
+    if (!listing) return;
+    setOwnerBusy(true);
+    setOwnerMsg(null);
+    try {
+      const updated = await apiRequest<ListingDetail>(
+        `/api/v1/listings/${listing.id}/${action}`,
+        { method: "POST" }
+      );
+      setListing(updated);
+      setOwnerMsg(
+        action === "mark-occupied"
+          ? "Post marked as occupied (hidden from search)."
+          : action === "publish"
+            ? "Post is now active and visible in search."
+            : "Post paused."
+      );
+    } catch (err) {
+      setOwnerMsg(err instanceof ApiClientError ? err.message : "Action failed.");
+    } finally {
+      setOwnerBusy(false);
+    }
+  }
+
+  async function handleOwnerDelete() {
+    if (!listing) return;
+    setOwnerBusy(true);
+    setOwnerMsg(null);
+    try {
+      await apiRequest(`/api/v1/listings/${listing.id}`, { method: "DELETE" });
+      router.push("/my-listings");
+    } catch (err) {
+      setOwnerMsg(err instanceof ApiClientError ? err.message : "Could not delete post.");
+      setOwnerBusy(false);
+    }
+  }
+
+  async function toggleFavorite() {
+    if (!listing) return;
+    await toggleFavHook(listing.id);
+  }
+
+  async function handleExplainMatch() {
+    if (!listing) return;
+    setExplaining(true);
+    try {
+      const res = await aiRequest<{ reasons?: string[]; summary?: string }>(
+        `/api/v1/ai/matches/${listing.id}/explain`,
+        {
+          method: "POST",
+          auth: Boolean(getStoredUser()),
+          body: JSON.stringify({}),
+        }
+      );
+      setMatchReasons(
+        res.reasons?.length
+          ? res.reasons
+          : res.summary
+            ? [res.summary]
+            : ["Listing has verified location, rent, and amenity details."]
+      );
+    } catch {
+      setMatchReasons([
+        `${listing.listingType.replace("_", " ")} in ${listing.location.cityName} at ${formatMoneyMinor(listing.rentMinor, listing.currency)}/${listing.billingPeriod.toLowerCase()}.`,
+      ]);
+    } finally {
+      setExplaining(false);
+    }
+  }
+
+  async function submitReport() {
+    if (!listing) return;
+    setReportMsg(null);
+    try {
+      await apiRequest("/api/v1/reports", {
+        method: "POST",
+        body: JSON.stringify({
+          listingId: listing.id,
+          reason: reportReason,
+          description: reportDesc || null,
+        }),
+      });
+      setReportMsg("Thank you. Our moderation team will review this report.");
+      setShowReport(false);
+    } catch (err) {
+      setReportMsg(
+        err instanceof ApiClientError ? err.message : "Please sign in to submit a report."
+      );
+    }
+  }
+
+  async function submitInquiry() {
+    if (!listing || !inquiryMessage.trim()) return;
+    setInquiryStatus(null);
+    try {
+      const res = await apiRequest<{ revealedContactEmail?: string | null }>(
+        `/api/v1/listings/${listing.id}/inquiries`,
+        {
+          method: "POST",
+          body: JSON.stringify({ message: inquiryMessage.trim() }),
+        }
+      );
+      setInquiryMessage("");
+      setInquiryStatus("Inquiry sent to the listing poster.");
+      if (res.revealedContactEmail) {
+        setRevealedEmail(res.revealedContactEmail);
+      }
+    } catch (err) {
+      setInquiryStatus(
+        err instanceof ApiClientError ? err.message : "Please sign in to contact the owner."
+      );
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <Navbar />
+      <main className="mx-auto max-w-5xl px-6 py-8">
+        <div className="mb-4">
+          <Link href="/search" className="text-xs font-semibold text-indigo-600 hover:underline">
+            ← Back to Explore
+          </Link>
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            {error}
+          </div>
+        )}
+        {!listing && !error && (
+          <div className="animate-pulse space-y-4">
+            <div className="h-8 w-2/3 rounded bg-slate-200" />
+            <div className="h-72 rounded-2xl bg-slate-200" />
+          </div>
+        )}
+        {listing && (
+          <div className="space-y-6">
+            {isOwner && (
+              <ClientOnly>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-white p-4 shadow-xs">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-semibold text-slate-600">Your Post Status:</span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-bold ${
+                        listing.status === "ACTIVE"
+                          ? "bg-emerald-100 text-emerald-700"
+                          : listing.status === "RENTED"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-slate-200 text-slate-700"
+                      }`}
+                    >
+                      {listing.status === "RENTED" ? "OCCUPIED" : listing.status}
+                    </span>
+                    {ownerMsg && <span className="text-indigo-700">{ownerMsg}</span>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                    <Link
+                      href={`/post/${listing.id}/edit`}
+                      className="rounded-xl border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-50"
+                    >
+                      ✏️ Edit Post
+                    </Link>
+                    {listing.status !== "RENTED" ? (
+                      <button
+                        type="button"
+                        disabled={ownerBusy}
+                        onClick={() => handleOwnerStatusAction("mark-occupied")}
+                        className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                      >
+                        ✓ Mark Occupied
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={ownerBusy}
+                        onClick={() => handleOwnerStatusAction("publish")}
+                        className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                      >
+                        ↻ Mark Available
+                      </button>
+                    )}
+                    {!confirmDelete ? (
+                      <button
+                        type="button"
+                        disabled={ownerBusy}
+                        onClick={() => setConfirmDelete(true)}
+                        className="rounded-xl border border-red-200 px-3 py-1.5 text-red-600 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        🗑 Delete Post
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={ownerBusy}
+                          onClick={handleOwnerDelete}
+                          className="rounded-xl bg-red-600 px-3 py-1.5 text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(false)}
+                          className="rounded-xl border border-slate-300 px-2.5 py-1.5 text-slate-600 hover:bg-slate-50"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </ClientOnly>
+            )}
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                  <span className="rounded-full bg-indigo-50 px-3 py-1 text-indigo-700">
+                    {listing.listingType.replace("_", " ")}
+                  </span>
+                  <span className="rounded-full bg-slate-200 px-3 py-1 text-slate-700">
+                    {listing.sourceType.replace("_", " ")}
+                  </span>
+                  {listing.lastConfirmedAt && (
+                    <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
+                      ✓ Confirmed {new Date(listing.lastConfirmedAt).toLocaleDateString("en-IN")}
+                    </span>
+                  )}
+                  {listing.lastSeenAt && (
+                    <span className="rounded-full bg-amber-50 px-3 py-1 text-amber-700">
+                      Last seen {new Date(listing.lastSeenAt).toLocaleDateString("en-IN")}
+                    </span>
+                  )}
+                </div>
+                {listing.sourceAttribution?.sourceUrl && (
+                  <p className="mt-2 text-xs text-slate-500">
+                    Source: {listing.sourceAttribution.providerName ?? listing.sourceType} •{" "}
+                    <a
+                      href={listing.sourceAttribution.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-indigo-600 underline"
+                    >
+                      View original listing
+                    </a>
+                  </p>
+                )}
+                <h1 className="mt-3 text-3xl font-bold text-slate-900">{listing.title}</h1>
+                <p className="mt-1 text-sm text-slate-600">
+                  {[
+                    listing.buildingName,
+                    listing.location.publicAddress,
+                    listing.location.localityName,
+                    listing.location.cityName,
+                    listing.location.stateName,
+                    listing.location.countryCode,
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                </p>
+                {(() => {
+                  const rawUrl = (listing.regionalAttributes as Record<string, unknown> | undefined)
+                    ?.locationUrl;
+                  const mapHref =
+                    typeof rawUrl === "string" && rawUrl.startsWith("http")
+                      ? rawUrl
+                      : listing.location.latitude != null && listing.location.longitude != null
+                        ? `https://www.google.com/maps?q=${listing.location.latitude},${listing.location.longitude}`
+                        : null;
+                  if (!mapHref) return null;
+                  return (
+                    <a
+                      href={mapHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      📍 View Location on Map ↗
+                    </a>
+                  );
+                })()}
+              </div>
+              <div className="flex flex-col items-end gap-2 rounded-2xl border border-slate-200 bg-white px-6 py-4 text-right shadow-sm">
+                <div className="text-2xl font-bold text-slate-900">
+                  {formatMoneyMinor(listing.rentMinor, listing.currency)}
+                  <span className="text-sm font-normal text-slate-500">
+                    {" "}
+                    / {listing.billingPeriod.toLowerCase()}
+                  </span>
+                </div>
+                {listing.depositMinor != null && (
+                  <p className="text-xs text-slate-500">
+                    Deposit: {formatMoneyMinor(listing.depositMinor, listing.depositCurrency ?? listing.currency)}
+                  </p>
+                )}
+                {listing.brokerageType && (
+                  <p className="text-xs font-medium text-emerald-700">
+                    {listing.brokerageType === "NO_BROKERAGE"
+                      ? "✓ Zero Brokerage"
+                      : `Brokerage: ${listing.brokerageType.replace("_", " ")}`}
+                  </p>
+                )}
+                <ClientOnly>
+                  <div className="mt-1 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleFavorite}
+                      className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                        saved
+                          ? "border-rose-200 bg-rose-50 text-rose-700"
+                          : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      {saved ? "♥ Saved" : "♡ Save"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExplainMatch}
+                      disabled={explaining}
+                      className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      {explaining ? "Analyzing..." : "✨ AI Highlights"}
+                    </button>
+                  </div>
+                </ClientOnly>
+                {saveMsg && (
+                  <p className="text-[11px] text-indigo-700">
+                    {saveMsg}{" "}
+                    <Link href="/saved" className="font-semibold underline">
+                      View Saved Posts →
+                    </Link>
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {matchReasons && (
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-indigo-700">
+                  ✨ AI Summary &amp; Highlights
+                </p>
+                <ul className="mt-2 space-y-1 text-sm text-slate-800">
+                  {matchReasons.map((r) => (
+                    <li key={r}>✓ {r}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {listing.images.length > 0 && (
+              <div className="space-y-3">
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                  <img
+                    src={listing.images[activeImageIdx]?.url ?? listing.images[0].url}
+                    alt={listing.title}
+                    className="h-80 w-full object-cover sm:h-96"
+                  />
+                </div>
+                {listing.images.length > 1 && (
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {listing.images.map((img, idx) => (
+                      <button
+                        key={img.id}
+                        type="button"
+                        onClick={() => setActiveImageIdx(idx)}
+                        className={`overflow-hidden rounded-xl border-2 transition ${
+                          idx === activeImageIdx ? "border-indigo-600" : "border-transparent opacity-75 hover:opacity-100"
+                        }`}
+                      >
+                        <img src={img.url} alt="" className="h-16 w-24 object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid gap-6 md:grid-cols-3">
+              <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 md:col-span-2">
+                <div className="flex flex-wrap gap-3 border-b border-slate-100 pb-4 text-xs font-medium text-slate-700">
+                  {listing.furnishing && (
+                    <span className="rounded-lg bg-slate-100 px-3 py-1.5">
+                      Furnishing: {listing.furnishing.replace("_", " ")}
+                    </span>
+                  )}
+                  {listing.occupancyType && (
+                    <span className="rounded-lg bg-slate-100 px-3 py-1.5">
+                      Occupancy: {listing.occupancyType}
+                    </span>
+                  )}
+                  {listing.availableFrom && (
+                    <span className="rounded-lg bg-slate-100 px-3 py-1.5">
+                      Available: {listing.availableFrom}
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900">Overview</h2>
+                  <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                    {listing.description || "No description provided."}
+                  </p>
+                </div>
+
+                {listing.amenities.length > 0 && (
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">Amenities</h3>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {listing.amenities.map((a) => (
+                        <span
+                          key={a}
+                          className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700"
+                        >
+                          ✓ {a.replace("_", " ")}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(() => {
+                  const reg = (listing.regionalAttributes ?? {}) as Record<string, unknown>;
+                  const setupCost = typeof reg.setupCostMajor === "number" ? reg.setupCostMajor : null;
+                  const maintCost =
+                    typeof reg.maintenanceMonthlyMajor === "number"
+                      ? reg.maintenanceMonthlyMajor
+                      : null;
+                  const maidAvail = typeof reg.maidAvailable === "boolean" ? reg.maidAvailable : null;
+                  const maidCost =
+                    typeof reg.maidCostMonthlyMajor === "number" ? reg.maidCostMonthlyMajor : null;
+                  const cookAvail = typeof reg.cookAvailable === "boolean" ? reg.cookAvailable : null;
+                  const cookCost =
+                    typeof reg.cookCostMonthlyMajor === "number" ? reg.cookCostMonthlyMajor : null;
+                  const otherCosts =
+                    typeof reg.otherMonthlyCostsNote === "string" ? reg.otherMonthlyCostsNote : null;
+                  const tenantPref =
+                    typeof reg.tenantPreference === "string"
+                      ? reg.tenantPreference
+                      : typeof reg.genderPreference === "string"
+                        ? reg.genderPreference
+                        : null;
+                  const dietPref =
+                    typeof reg.dietPreference === "string" ? reg.dietPreference : null;
+                  const bhkVal = typeof reg.bhk === "string" ? reg.bhk : null;
+                  const customAttrs = Array.isArray(reg.customAttributes)
+                    ? (reg.customAttributes as { label?: string; value?: string }[]).filter(
+                        (a) => a?.label && a?.value
+                      )
+                    : [];
+
+                  const hasExtras =
+                    setupCost !== null ||
+                    maintCost !== null ||
+                    maidAvail !== null ||
+                    cookAvail !== null ||
+                    Boolean(otherCosts) ||
+                    Boolean(tenantPref) ||
+                    Boolean(dietPref) ||
+                    Boolean(bhkVal) ||
+                    customAttrs.length > 0 ||
+                    listing.houseRules.length > 0;
+
+                  if (!hasExtras) return null;
+
+                  return (
+                    <div className="space-y-4 border-t border-slate-100 pt-4">
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Additional Costs, House Help &amp; Custom Details
+                      </h3>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {setupCost !== null && (
+                          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                            <span className="text-slate-500">One-time Setup Cost</span>
+                            <div className="mt-0.5 font-semibold text-slate-900">
+                              {setupCost === 0 ? "Zero setup cost" : `₹${setupCost.toLocaleString("en-IN")}`}
+                            </div>
+                          </div>
+                        )}
+                        {maintCost !== null && (
+                          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                            <span className="text-slate-500">Monthly Maintenance</span>
+                            <div className="mt-0.5 font-semibold text-slate-900">
+                              {maintCost === 0 ? "Included" : `₹${maintCost.toLocaleString("en-IN")} / month`}
+                            </div>
+                          </div>
+                        )}
+                        {maidAvail !== null && (
+                          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                            <span className="text-slate-500">Maid / House Help</span>
+                            <div className="mt-0.5 font-semibold text-slate-900">
+                              {maidAvail
+                                ? maidCost !== null
+                                  ? `Available (₹${maidCost.toLocaleString("en-IN")} / month)`
+                                  : "Available"
+                                : "Not available"}
+                            </div>
+                          </div>
+                        )}
+                        {cookAvail !== null && (
+                          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                            <span className="text-slate-500">Cook</span>
+                            <div className="mt-0.5 font-semibold text-slate-900">
+                              {cookAvail
+                                ? cookCost !== null
+                                  ? `Available (₹${cookCost.toLocaleString("en-IN")} / month)`
+                                  : "Available"
+                                : "Not available"}
+                            </div>
+                          </div>
+                        )}
+                        {bhkVal && (
+                          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                            <span className="text-slate-500">Configuration</span>
+                            <div className="mt-0.5 font-semibold text-slate-900">{bhkVal}</div>
+                          </div>
+                        )}
+                        {tenantPref && (
+                          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                            <span className="text-slate-500">Flatmate / Tenant Type</span>
+                            <div className="mt-0.5 font-semibold text-slate-900">
+                              {tenantPref.replace("_", " ")}
+                            </div>
+                          </div>
+                        )}
+                        {dietPref && (
+                          <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                            <span className="text-slate-500">Food Preference</span>
+                            <div className="mt-0.5 font-semibold text-slate-900">
+                              {dietPref.replaceAll("_", " ")}
+                            </div>
+                          </div>
+                        )}
+                        {customAttrs.map((attr, idx) => (
+                          <div key={`${attr.label}-${idx}`} className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                            <span className="text-slate-500">{attr.label}</span>
+                            <div className="mt-0.5 font-semibold text-slate-900">{attr.value}</div>
+                          </div>
+                        ))}
+                      </div>
+                      {otherCosts && (
+                        <p className="text-xs text-slate-600">
+                          <span className="font-semibold text-slate-800">Other Shared Costs:</span>{" "}
+                          {otherCosts}
+                        </p>
+                      )}
+                      {listing.houseRules.length > 0 && (
+                        <div>
+                          <span className="text-xs font-semibold text-slate-700">House Rules:</span>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {listing.houseRules.map((rule) => (
+                              <span
+                                key={rule}
+                                className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800"
+                              >
+                                {rule}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6">
+                <h2 className="text-lg font-semibold text-slate-900">Contact Poster</h2>
+                <p className="text-sm font-medium text-slate-800">
+                  {listing.ownerDisplayName ?? "RentMate Member"}
+                </p>
+                <p className="text-xs text-slate-500">
+                  Contact policy: {listing.contactVisibility.replace("_", " ")}
+                </p>
+                {revealedEmail && (
+                  <p className="rounded-lg bg-emerald-50 p-2.5 text-xs font-medium text-emerald-800">
+                    Contact Email: {revealedEmail}
+                  </p>
+                )}
+
+                <ClientOnly>
+                  <div className="space-y-2.5 border-t border-slate-100 pt-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {INQUIRY_TEMPLATES.map((tpl, i) => (
+                        <button
+                          key={tpl}
+                          type="button"
+                          onClick={() => setInquiryMessage(tpl)}
+                          className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                        >
+                          {i === 0 ? "Ask for visit" : i === 1 ? "Ask utilities" : "Express interest"}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea
+                      rows={3}
+                      placeholder="Ask about availability, move-in date, or visit timing..."
+                      value={inquiryMessage}
+                      onChange={(e) => setInquiryMessage(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={submitInquiry}
+                      className="w-full rounded-xl bg-indigo-600 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+                    >
+                      Send Inquiry
+                    </button>
+                    {inquiryStatus && <p className="text-xs text-indigo-700">{inquiryStatus}</p>}
+                  </div>
+                </ClientOnly>
+
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowReport((v) => !v)}
+                    className="text-xs font-medium text-red-600 hover:underline"
+                  >
+                    Report this listing
+                  </button>
+                </div>
+                {reportMsg && <p className="text-xs text-indigo-700">{reportMsg}</p>}
+                {showReport && (
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    <select
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    >
+                      <option value="UNAVAILABLE">Already rented / unavailable</option>
+                      <option value="DUPLICATE">Duplicate listing</option>
+                      <option value="MISLEADING_PRICE">Misleading price</option>
+                      <option value="SUSPICIOUS_CONTACT">Suspicious contact / scam</option>
+                      <option value="PROHIBITED_CONTENT">Prohibited content</option>
+                      <option value="DISCRIMINATION">Discrimination</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                    <textarea
+                      rows={2}
+                      placeholder="Optional details..."
+                      value={reportDesc}
+                      onChange={(e) => setReportDesc(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={submitReport}
+                      className="w-full rounded-lg bg-red-600 py-1.5 text-xs font-semibold text-white"
+                    >
+                      Submit Report
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

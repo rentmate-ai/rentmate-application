@@ -1,0 +1,18 @@
+groups:
+  - name: rentmate-alerts
+    rules:
+      - alert: ApiHighServerErrorRate
+        expr: sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) > 0.5
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RentMate API 5xx error rate elevated"
+
+      - alert: ApiHighSearchLatency
+        expr: histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket{uri="/api/v1/search/listings"}[5m])) by (le)) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Search API p95 latency exceeded 500ms"

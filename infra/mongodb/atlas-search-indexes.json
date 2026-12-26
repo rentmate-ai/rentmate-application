@@ -1,0 +1,45 @@
+{
+  "indexes": [
+    {
+      "collection": "cities",
+      "name": "location_fuzzy_idx",
+      "definition": {
+        "mappings": {
+          "dynamic": false,
+          "fields": {
+            "countryCode": { "type": "token" },
+            "name": [
+              { "type": "string", "analyzer": "lucene.standard" },
+              { "type": "autocomplete", "tokenization": "edgeGram", "minGrams": 2, "maxGrams": 15 }
+            ],
+            "aliases": [
+              { "type": "string", "analyzer": "lucene.standard" },
+              { "type": "autocomplete", "tokenization": "edgeGram", "minGrams": 2, "maxGrams": 15 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "collection": "localities",
+      "name": "location_fuzzy_idx",
+      "definition": {
+        "mappings": {
+          "dynamic": false,
+          "fields": {
+            "countryCode": { "type": "token" },
+            "name": [
+              { "type": "string", "analyzer": "lucene.standard" },
+              { "type": "autocomplete", "tokenization": "edgeGram", "minGrams": 2, "maxGrams": 15 }
+            ],
+            "aliases": [
+              { "type": "string", "analyzer": "lucene.standard" },
+              { "type": "autocomplete", "tokenization": "edgeGram", "minGrams": 2, "maxGrams": 15 }
+            ],
+            "postalCodes": { "type": "token" }
+          }
+        }
+      }
+    }
+  ]
+}

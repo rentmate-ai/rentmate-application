@@ -1,0 +1,58 @@
+{
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "eng-blr-private-room",
+      "query": "Private room in Koramangala Bangalore under 18k furnished with wifi",
+      "expected": {
+        "city": "Bengaluru",
+        "localities": ["Koramangala"],
+        "listingTypes": ["PRIVATE_ROOM"],
+        "maxRentMinor": 1800000,
+        "currency": "INR",
+        "furnishing": ["FURNISHED"],
+        "amenities": ["WIFI"]
+      }
+    },
+    {
+      "id": "hinglish-hyd-2bhk",
+      "query": "Gachibowli me 2bhk chahiye 25k ke andar no brokerage",
+      "expected": {
+        "city": "Hyderabad",
+        "localities": ["Gachibowli"],
+        "listingTypes": ["ENTIRE_PROPERTY"],
+        "maxRentMinor": 2500000,
+        "currency": "INR",
+        "brokerageType": "NO_BROKERAGE"
+      }
+    },
+    {
+      "id": "pune-replacement",
+      "query": "Need replacement tenant in Hinjewadi Pune around 12k with attached bathroom",
+      "expected": {
+        "city": "Pune",
+        "localities": ["Hinjewadi"],
+        "listingTypes": ["REPLACEMENT"],
+        "minRentMinor": 960000,
+        "maxRentMinor": 1440000,
+        "currency": "INR",
+        "amenities": ["ATTACHED_BATHROOM"]
+      }
+    },
+    {
+      "id": "pin-code-mumbai",
+      "query": "Shared room near 400076 at most Rs 10000",
+      "expected": {
+        "postalCode": "400076",
+        "listingTypes": ["SHARED_ROOM"],
+        "maxRentMinor": 1000000,
+        "currency": "INR"
+      }
+    },
+    {
+      "id": "missing-location-clarification",
+      "query": "Looking for a furnished private room under 15k",
+      "expectClarification": true
+    }
+  ]
+}

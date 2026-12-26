@@ -1,0 +1,9 @@
+[project]
+name = "rentmate-ai-service"
+version = "0.1.0"
+description = "RentMate AI conversational search, ranking, and agent orchestration service"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
