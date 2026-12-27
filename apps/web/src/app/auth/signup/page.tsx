@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { ClientOnly } from "@/components/ClientOnly";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { Navbar } from "@/components/Navbar";
 import { ApiClientError, apiRequest, saveAuthSession } from "@/lib/api";
 import type { AuthTokenResponse, UserRole } from "@/lib/types";
@@ -152,6 +153,11 @@ export default function SignupPage() {
                 {submitting ? "Creating account..." : "Create Account"}
               </button>
             </form>
+            <GoogleSignInButton
+              buttonText="signup_with"
+              roles={roles.length > 0 ? roles : ["SEEKER"]}
+              onError={setError}
+            />
           </ClientOnly>
           <p className="mt-4 text-center text-xs text-slate-600">
             Already have an account?{" "}

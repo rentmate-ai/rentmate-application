@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { ClientOnly } from "@/components/ClientOnly";
+import { GoogleSignInButton } from "@/components/GoogleSignInButton";
 import { Navbar } from "@/components/Navbar";
 import { ApiClientError, apiRequest, saveAuthSession } from "@/lib/api";
 import type { AuthTokenResponse } from "@/lib/types";
@@ -84,6 +85,7 @@ export default function LoginPage() {
                 {submitting ? "Signing in..." : "Sign In"}
               </button>
             </form>
+            <GoogleSignInButton buttonText="signin_with" onError={setError} />
           </ClientOnly>
           <div className="mt-4 flex justify-end text-xs text-slate-600">
             <Link href="/auth/signup" className="font-semibold text-indigo-600">

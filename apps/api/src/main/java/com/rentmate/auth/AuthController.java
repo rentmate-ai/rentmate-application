@@ -2,6 +2,8 @@ package com.rentmate.auth;
 
 import com.rentmate.auth.AuthDtos.ActionAckResponse;
 import com.rentmate.auth.AuthDtos.AuthTokenResponse;
+import com.rentmate.auth.AuthDtos.GoogleAuthConfigResponse;
+import com.rentmate.auth.AuthDtos.GoogleLoginRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.LogoutRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
@@ -13,6 +15,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -40,6 +43,17 @@ public class AuthController {
     public ApiResponse<AuthTokenResponse> login(
             @Valid @RequestBody LoginRequest req, HttpServletRequest request) {
         return ApiResponse.ok(authService.login(req), requestId(request));
+    }
+
+    @GetMapping("/google/config")
+    public ApiResponse<GoogleAuthConfigResponse> googleConfig(HttpServletRequest request) {
+        return ApiResponse.ok(authService.getGoogleAuthConfig(), requestId(request));
+    }
+
+    @PostMapping("/google")
+    public ApiResponse<AuthTokenResponse> loginWithGoogle(
+            @Valid @RequestBody GoogleLoginRequest req, HttpServletRequest request) {
+        return ApiResponse.ok(authService.loginWithGoogle(req), requestId(request));
     }
 
     @PostMapping("/refresh")

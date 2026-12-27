@@ -100,6 +100,7 @@ public class SecurityConfig {
                                                 HttpMethod.POST,
                                                 "/api/v1/auth/signup",
                                                 "/api/v1/auth/login",
+                                                "/api/v1/auth/google",
                                                 "/api/v1/auth/refresh",
                                                 "/api/v1/auth/logout",
                                                 "/api/v1/auth/verify-email",
@@ -107,6 +108,7 @@ public class SecurityConfig {
                                         .permitAll()
                                         .requestMatchers(
                                                 HttpMethod.GET,
+                                                "/api/v1/auth/google/config",
                                                 "/api/v1/listings",
                                                 "/api/v1/listings/*",
                                                 "/api/v1/listings/*/reviews",

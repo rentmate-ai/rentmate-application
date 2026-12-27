@@ -30,6 +30,11 @@ public final class AuthDtos {
 
     public record VerifyEmailRequest(@NotBlank String token) {}
 
+    public record GoogleLoginRequest(
+            @NotBlank String idToken, String deviceLabel, Set<UserRole> roles) {}
+
+    public record GoogleAuthConfigResponse(boolean enabled, String clientId) {}
+
     public record AuthUserSummary(
             String id,
             String email,

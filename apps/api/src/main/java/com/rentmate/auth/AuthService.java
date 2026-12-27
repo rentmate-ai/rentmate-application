@@ -4,6 +4,8 @@ import com.rentmate.audit.AuditService;
 import com.rentmate.auth.AuthDtos.ActionAckResponse;
 import com.rentmate.auth.AuthDtos.AuthTokenResponse;
 import com.rentmate.auth.AuthDtos.AuthUserSummary;
+import com.rentmate.auth.AuthDtos.GoogleAuthConfigResponse;
+import com.rentmate.auth.AuthDtos.GoogleLoginRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
 import com.rentmate.auth.AuthDtos.SignupRequest;
@@ -48,6 +50,23 @@ public class AuthService {
     private final String defaultLocale;
     private final String defaultTimezone;
     private Set<String> adminBootstrapEmails = Set.of();
+    private GoogleTokenVerifier googleTokenVerifier;
+    private String googleClientId = "";
+
+    @Autowired(required = false)
+    public void setGoogleTokenVerifier(GoogleTokenVerifier googleTokenVerifier) {
+        this.googleTokenVerifier = googleTokenVerifier;
+    }
+
+    @Autowired(required = false)
+    public void setGoogleClientId(
+            @Value("${rentmate.security.google-client-id:}") String rawClientId) {
+        String source =
+                rawClientId != null && !rawClientId.isBlank()
+                        ? rawClientId
+                        : System.getenv("GOOGLE_OAUTH_CLIENT_ID");
+        this.googleClientId = source != null ? source.trim() : "";
+    }
 
     @Autowired(required = false)
     public void setAdminBootstrapEmails(
@@ -177,6 +196,83 @@ public class AuthService {
         auditService.record(user.getId(), "USER_LOGGED_IN", "USER", user.getId(), Map.of());
 
         return createSessionResponse(user, req.deviceLabel());
+    }
+
+    public GoogleAuthConfigResponse getGoogleAuthConfig() {
+        boolean configured =
+                googleClientId != null
+                        && !googleClientId.isBlank()
+                        && !googleClientId.startsWith("replace_with_")
+                        && googleTokenVerifier != null;
+        return new GoogleAuthConfigResponse(configured, configured ? googleClientId : null);
+    }
+
+    public AuthTokenResponse loginWithGoogle(GoogleLoginRequest req) {
+        if (!getGoogleAuthConfig().enabled()) {
+            throw new BadRequestException(
+                    "GOOGLE_AUTH_NOT_CONFIGURED",
+                    "Google Sign-In is not configured. Add GOOGLE_OAUTH_CLIENT_ID in .env.");
+        }
+
+        GoogleTokenVerifier.GoogleIdentity identity =
+                googleTokenVerifier.verifyIdToken(req.idToken(), googleClientId);
+        String normalizedEmail = identity.email().trim().toLowerCase(Locale.ROOT);
+        Instant now = Instant.now();
+
+        UserDocument user = userRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+        boolean created = false;
+        if (user == null) {
+            created = true;
+            Set<UserRole> assignedRoles = new HashSet<>(resolvePublicRoles(req.roles()));
+            if (adminBootstrapEmails.contains(normalizedEmail)) {
+                assignedRoles.add(UserRole.ADMIN);
+            }
+            user = new UserDocument();
+            user.setId(UUID.randomUUID().toString());
+            user.setEmail(normalizedEmail);
+            user.setDisplayName(identity.displayName());
+            user.setStatus(UserStatus.ACTIVE);
+            user.setEmailVerifiedAt(now);
+            user.setRoles(assignedRoles);
+            user.setCountryCode(defaultCountry);
+            user.setPreferredLocale(defaultLocale);
+            user.setTimezone(defaultTimezone);
+            user.setContactPreference("INQUIRY_FORM");
+            user.setCreatedAt(now);
+        } else {
+            if (user.getStatus() == UserStatus.DELETED || user.getStatus() == UserStatus.SUSPENDED) {
+                throw new UnauthorizedException("ACCOUNT_DISABLED", "This account cannot be accessed.");
+            }
+            if (user.getEmailVerifiedAt() == null) {
+                user.setEmailVerifiedAt(now);
+            }
+            if (user.getStatus() == UserStatus.PENDING_VERIFICATION) {
+                user.setStatus(UserStatus.ACTIVE);
+            }
+            if ((user.getDisplayName() == null || user.getDisplayName().isBlank())
+                    && identity.displayName() != null) {
+                user.setDisplayName(identity.displayName());
+            }
+            if (adminBootstrapEmails.contains(normalizedEmail)) {
+                Set<UserRole> roles =
+                        user.getRoles() != null ? new HashSet<>(user.getRoles()) : new HashSet<>();
+                roles.add(UserRole.ADMIN);
+                user.setRoles(roles);
+            }
+        }
+
+        user.setLastLoginAt(now);
+        user.setUpdatedAt(now);
+        userRepository.save(user);
+        auditService.record(
+                user.getId(),
+                created ? "USER_SIGNED_UP_GOOGLE" : "USER_LOGGED_IN_GOOGLE",
+                "USER",
+                user.getId(),
+                Map.of());
+
+        return createSessionResponse(
+                user, req.deviceLabel() != null ? req.deviceLabel() : "web-google");
     }
 
     public AuthTokenResponse refresh(RefreshRequest req) {

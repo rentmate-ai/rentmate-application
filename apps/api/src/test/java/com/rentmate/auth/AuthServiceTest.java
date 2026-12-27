@@ -208,4 +208,30 @@ class AuthServiceTest {
 
         assertThat(resp.user().roles()).contains(UserRole.ADMIN);
     }
+
+    @Test
+    void googleLoginCreatesVerifiedUserAndIssuesSession() {
+        GoogleTokenVerifier verifier = mock(GoogleTokenVerifier.class);
+        authService.setGoogleTokenVerifier(verifier);
+        authService.setGoogleClientId("google-client-123.apps.googleusercontent.com");
+
+        when(verifier.verifyIdToken("id-tok-1", "google-client-123.apps.googleusercontent.com"))
+                .thenReturn(
+                        new GoogleTokenVerifier.GoogleIdentity(
+                                "sub-1", "priya@gmail.com", "Priya Sharma", null));
+        when(userRepository.findByEmailIgnoreCase("priya@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(refreshSessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(authService.getGoogleAuthConfig().enabled()).isTrue();
+        AuthTokenResponse resp =
+                authService.loginWithGoogle(
+                        new AuthDtos.GoogleLoginRequest("id-tok-1", "web-google", null));
+
+        assertThat(resp.user().email()).isEqualTo("priya@gmail.com");
+        assertThat(resp.user().displayName()).isEqualTo("Priya Sharma");
+        assertThat(resp.user().emailVerified()).isTrue();
+        assertThat(resp.user().status()).isEqualTo(UserStatus.ACTIVE);
+        assertThat(resp.accessToken()).isNotBlank();
+    }
 }
