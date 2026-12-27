@@ -727,6 +727,40 @@ public class ListingService {
                                         .objectKey())
                         : null;
 
+        Map<String, Object> reg = listing.getRegionalAttributes();
+        String tenantPref = null;
+        String bhk = null;
+        long monthlyExtrasMajor = 0L;
+        long setupMajor = 0L;
+        if (reg != null) {
+            Object tp = reg.get("tenantPreference");
+            if (tp == null) {
+                tp = reg.get("genderPreference");
+            }
+            if (tp != null && !"ANY".equalsIgnoreCase(String.valueOf(tp))) {
+                tenantPref = String.valueOf(tp);
+            }
+            if (reg.get("bhk") != null) {
+                bhk = String.valueOf(reg.get("bhk"));
+            }
+            if (reg.get("maintenanceMonthlyMajor") instanceof Number n) {
+                monthlyExtrasMajor += Math.max(0L, n.longValue());
+            }
+            if (reg.get("maidCostMonthlyMajor") instanceof Number n) {
+                monthlyExtrasMajor += Math.max(0L, n.longValue());
+            }
+            if (reg.get("cookCostMonthlyMajor") instanceof Number n) {
+                monthlyExtrasMajor += Math.max(0L, n.longValue());
+            }
+            if (reg.get("setupCostMajor") instanceof Number n) {
+                setupMajor = Math.max(0L, n.longValue());
+            }
+        }
+        long baseRentMinor = listing.getRentMinor() != null ? listing.getRentMinor() : 0L;
+        long depositMinor = listing.getDepositMinor() != null ? listing.getDepositMinor() : 0L;
+        long allInMonthlyMinor = baseRentMinor + (monthlyExtrasMajor * 100L);
+        long moveInTotalMinor = baseRentMinor + depositMinor + (setupMajor * 100L);
+
         return new ListingSummaryDto(
                 listing.getId(),
                 listing.getListingType(),
@@ -746,7 +780,13 @@ public class ListingService {
                 listing.getLastConfirmedAt(),
                 listing.getLastSeenAt(),
                 listing.getSourceAttribution(),
-                listing.getPublishedAt());
+                listing.getPublishedAt(),
+                listing.getBrokerageType(),
+                tenantPref,
+                bhk,
+                allInMonthlyMinor,
+                moveInTotalMinor,
+                null);
     }
 
     public void recordStatusChange(

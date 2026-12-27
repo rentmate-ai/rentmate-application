@@ -277,4 +277,17 @@ class SearchServiceTest {
         SearchService.SearchPageResult result = searchService.searchListings(filter, null, 10);
         assertThat(result.results().items()).extracting(ListingSummaryDto::id).containsExactly("close-male", "far-any");
     }
+
+    @Test
+    void freeTextFindReplacementMatchesReplacementListingTypeAndDropsFindNoise() {
+        SearchFilter qFilter =
+                new SearchFilter(
+                        "find replacement", "IN", null, null, null, null, null, null, null, null,
+                        null, null, null, null, null, null, null, null, null, null, null, null,
+                        null, null, SearchSort.RELEVANCE);
+
+        String text = searchService.buildHardCriteria(qFilter).getCriteriaObject().toString();
+        assertThat(text).contains("listingType=REPLACEMENT");
+        assertThat(text).doesNotContain("\\Qfind\\E");
+    }
 }

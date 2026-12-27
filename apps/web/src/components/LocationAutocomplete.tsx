@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/api";
 import type { LocationSuggestion } from "@/lib/types";
 
@@ -19,11 +19,14 @@ export function LocationAutocomplete({
 }: LocationAutocompleteProps) {
   const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([]);
   const [open, setOpen] = useState(false);
+  const userTypingRef = useRef(false);
 
   useEffect(() => {
     const trimmed = value.trim();
-    if (trimmed.length < 2) {
-      setSuggestions([]);
+    if (!userTypingRef.current || trimmed.length < 2) {
+      if (trimmed.length < 2) {
+        setSuggestions([]);
+      }
       return;
     }
     const controller = new AbortController();
@@ -34,7 +37,9 @@ export function LocationAutocomplete({
       )
         .then((res) => {
           setSuggestions(res);
-          setOpen(true);
+          if (userTypingRef.current) {
+            setOpen(true);
+          }
         })
         .catch(() => {
           if (!controller.signal.aborted) {
@@ -53,9 +58,17 @@ export function LocationAutocomplete({
       <input
         type="text"
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onFocus={() => suggestions.length > 0 && setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 180)}
+        onChange={(e) => {
+          userTypingRef.current = true;
+          onChange(e.target.value);
+        }}
+        onFocus={() => userTypingRef.current && suggestions.length > 0 && setOpen(true)}
+        onBlur={() =>
+          setTimeout(() => {
+            userTypingRef.current = false;
+            setOpen(false);
+          }, 180)
+        }
         placeholder={placeholder}
         aria-label="Location search"
         className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
@@ -67,6 +80,7 @@ export function LocationAutocomplete({
               <button
                 type="button"
                 onMouseDown={() => {
+                  userTypingRef.current = false;
                   onSelect(s);
                   setOpen(false);
                 }}

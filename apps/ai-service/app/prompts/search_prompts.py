@@ -48,7 +48,7 @@ Rules:
    - city: canonical Indian city name (e.g. Bengaluru, Hyderabad, Pune, Mumbai, New Delhi, Gurugram, Noida, Chennai) or null
    - localities: array of locality/neighborhood names (e.g. ["Financial District", "Koramangala"])
    - postalCode: 6-digit Indian PIN code or null
-   - q: concise string of important custom keywords not captured by structured filters (e.g. society/building names like "Prestige High Fields", "Golf Edge", flatmate traits like "male" or "female" or "bachelors" or "family", BHK like "3BHK", landmarks like "near Metro"), or null if structured filters cover everything
+   - q: ONLY set concise society/building/landmark names or extra traits NOT already covered by structured fields (for example "Prestige High Fields", "Golf Edge", "near Metro"). NEVER put generic action or category words like "find", "search", "replacement", "flat", "room", "flatmate", "roommate", "private", "shared", or "furnished" in `q` when `listingTypes` / `furnishing` already captures them; return null for `q` when structured fields cover the prompt.
    - listingTypes: array from [ENTIRE_PROPERTY, PRIVATE_ROOM, SHARED_ROOM, REPLACEMENT, ROOMMATE_WANTED]
    - currency: "INR" whenever minRentMinor or maxRentMinor is set, else null
    - minRentMinor: integer INR paise (rupees * 100) or null

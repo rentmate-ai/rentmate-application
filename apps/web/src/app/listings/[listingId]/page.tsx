@@ -460,7 +460,7 @@ export default function ListingDetailPage() {
                   </p>
                 )}
                 <ClientOnly>
-                  <div className="mt-1 flex items-center gap-2">
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={toggleFavorite}
@@ -480,6 +480,16 @@ export default function ListingDetailPage() {
                     >
                       {explaining ? "Analyzing..." : "✨ AI Highlights"}
                     </button>
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(
+                        `${listing.title} (${formatMoneyMinor(listing.rentMinor, listing.currency)}/mo) in ${[listing.location.localityName, listing.location.cityName].filter(Boolean).join(", ")} — ${typeof window !== "undefined" ? window.location.href : ""}`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                    >
+                      📤 WhatsApp Share
+                    </a>
                   </div>
                 </ClientOnly>
                 {saveMsg && (
@@ -958,6 +968,17 @@ export default function ListingDetailPage() {
                                       {i === 0 ? "Ask for visit" : i === 1 ? "Ask utilities" : "Express interest"}
                                     </button>
                                   ))}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setChatInput(
+                                        "📅 Visit Request: Tomorrow at 11:00 AM — does this timing work for viewing the flat?"
+                                      )
+                                    }
+                                    className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+                                  >
+                                    📅 Tomorrow 11 AM
+                                  </button>
                                 </div>
 
                                 <form onSubmit={sendChatMessage} className="flex gap-2">

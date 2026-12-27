@@ -53,6 +53,9 @@ public final class FuzzyMatcher {
         if (candidate.contains(q)) {
             return 0.82;
         }
+        if (candidate.length() >= 4 && (" " + q + " ").contains(" " + candidate + " ")) {
+            return 0.80 + Math.min(0.12, candidate.length() * 0.005);
+        }
         int distance = levenshtein(q, candidate);
         int maxLen = Math.max(q.length(), candidate.length());
         double ratio = 1.0 - ((double) distance / maxLen);

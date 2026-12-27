@@ -35,6 +35,7 @@ export function Navbar() {
   const [pathname, setPathname] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [unreadChats, setUnreadChats] = useState(0);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -59,6 +60,30 @@ export function Navbar() {
       window.removeEventListener("storage", syncAuth);
     };
   }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setUnreadChats(0);
+      return;
+    }
+    let cancelled = false;
+    const loadUnread = () => {
+      apiRequest<{ unreadCount?: number }>("/api/v1/users/me/chats/unread-count")
+        .then((res) => {
+          if (!cancelled) setUnreadChats(Number(res?.unreadCount ?? 0));
+        })
+        .catch(() => {
+          // Ignore quietly when offline or unauthenticated
+        });
+    };
+    const initialTimer = window.setTimeout(loadUnread, 2500);
+    const pollTimer = window.setInterval(loadUnread, 20000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [user]);
 
   async function handleLogout() {
     const refreshToken =
@@ -155,6 +180,14 @@ export function Navbar() {
                   {initials}
                 </span>
                 <span className="max-w-[110px] truncate">{user.displayName}</span>
+                {unreadChats > 0 && (
+                  <span
+                    aria-label={`${unreadChats} unread chats`}
+                    className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                  >
+                    {unreadChats}
+                  </span>
+                )}
                 <span className="text-[10px] text-slate-400">▼</span>
               </button>
 
@@ -170,13 +203,18 @@ export function Navbar() {
                         key={link.href}
                         href={link.href}
                         onClick={() => setMenuOpen(false)}
-                        className={`block px-4 py-2 text-sm transition ${
+                        className={`flex items-center justify-between px-4 py-2 text-sm transition ${
                           pathname === link.href
                             ? "bg-indigo-50 font-semibold text-indigo-700"
                             : "text-slate-700 hover:bg-slate-50"
                         }`}
                       >
-                        {link.label}
+                        <span>{link.label}</span>
+                        {link.href === "/inquiries" && unreadChats > 0 && (
+                          <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {unreadChats}
+                          </span>
+                        )}
                       </Link>
                     ))}
                     {(user.roles?.includes("ADMIN") || user.roles?.includes("DATA_OPS")) && (
@@ -270,9 +308,14 @@ export function Navbar() {
                     key={item.href}
                     href={item.href}
                     onClick={() => setMobileOpen(false)}
-                    className="rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                    className="flex items-center justify-between rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                   >
-                    {item.label}
+                    <span>{item.label}</span>
+                    {item.href === "/inquiries" && unreadChats > 0 && (
+                      <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {unreadChats}
+                      </span>
+                    )}
                   </Link>
                 ))}
                 {(user.roles?.includes("ADMIN") || user.roles?.includes("DATA_OPS")) && (

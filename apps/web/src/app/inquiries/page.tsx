@@ -20,8 +20,11 @@ export default function InquiriesPage() {
   const [tab, setTab] = useState<"CHATS" | "INQUIRIES">("CHATS");
   const [chats, setChats] = useState<ListingChatThread[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [mobileShowChat, setMobileShowChat] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
+  const [visitOpen, setVisitOpen] = useState(false);
+  const [visitDateTime, setVisitDateTime] = useState("");
 
   const [sent, setSent] = useState<InquiryItem[]>([]);
   const [received, setReceived] = useState<InquiryItem[]>([]);
@@ -63,6 +66,7 @@ export default function InquiriesPage() {
 
   async function openThread(thread: ListingChatThread) {
     setSelectedThreadId(thread.threadId);
+    setMobileShowChat(true);
     try {
       const refreshed = await apiRequest<ListingChatThread>(
         `/api/v1/listings/${thread.listingId}/chat?seekerUserId=${encodeURIComponent(thread.seekerUserId)}`
@@ -70,6 +74,31 @@ export default function InquiriesPage() {
       setChats((prev) => prev.map((c) => (c.threadId === refreshed.threadId ? refreshed : c)));
     } catch {
       // ignore
+    }
+  }
+
+  async function sendQuickVisit(slotText: string) {
+    if (!activeThread || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      const updated = await apiRequest<ListingChatThread>(
+        `/api/v1/listings/${activeThread.listingId}/chat`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            message: `📅 Visit Request: ${slotText} — does this timing work for a flat visit?`,
+            seekerUserId: activeThread.seekerUserId,
+          }),
+        }
+      );
+      setVisitOpen(false);
+      setVisitDateTime("");
+      setChats((prev) => prev.map((c) => (c.threadId === updated.threadId ? updated : c)));
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Could not send visit request.");
+    } finally {
+      setSending(false);
     }
   }
 
@@ -148,7 +177,11 @@ export default function InquiriesPage() {
 
         {tab === "CHATS" ? (
           <div className="mt-6 grid gap-5 md:grid-cols-12">
-            <aside className="max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 md:col-span-4 md:max-h-[560px]">
+            <aside
+              className={`${
+                mobileShowChat && activeThread ? "hidden md:block" : "block"
+              } max-h-80 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 md:col-span-4 md:max-h-[560px]`}
+            >
               {chats.length === 0 ? (
                 <p className="p-4 text-center text-xs text-slate-500">
                   No chats yet. Open any listing and click{" "}
@@ -177,9 +210,16 @@ export default function InquiriesPage() {
                           <span className="truncate text-xs font-bold text-slate-900">
                             {partnerName}
                           </span>
-                          <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                            {isOwnerThread ? "Seeker" : "Owner"}
-                          </span>
+                          <div className="flex items-center gap-1">
+                            {thread.unreadCount > 0 && (
+                              <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                {thread.unreadCount}
+                              </span>
+                            )}
+                            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                              {isOwnerThread ? "Seeker" : "Owner"}
+                            </span>
+                          </div>
                         </div>
                         <p className="mt-0.5 truncate text-xs font-medium text-indigo-700">
                           {thread.listingTitle}
@@ -196,28 +236,86 @@ export default function InquiriesPage() {
               )}
             </aside>
 
-            <section className="flex min-h-[420px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white md:col-span-8 md:min-h-[560px]">
+            <section
+              className={`${
+                mobileShowChat || !activeThread ? "flex" : "hidden md:flex"
+              } min-h-[420px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white md:col-span-8 md:min-h-[560px]`}
+            >
               {!activeThread ? (
                 <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-slate-500">
                   Select a conversation to view and reply to messages.
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-slate-900">
-                        {activeThread.ownerUserId === currentUserId
-                          ? `Chat with Seeker: ${activeThread.seekerDisplayName}`
-                          : `Chat with Owner: ${activeThread.ownerDisplayName}`}
-                      </p>
-                      <Link
-                        href={`/listings/${activeThread.listingId}`}
-                        className="truncate text-xs font-semibold text-indigo-600 hover:underline"
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5 sm:py-3.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setMobileShowChat(false)}
+                        className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 md:hidden"
                       >
-                        {activeThread.listingTitle} →
-                      </Link>
+                        ← All Chats
+                      </button>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-900">
+                          {activeThread.ownerUserId === currentUserId
+                            ? `Chat with Seeker: ${activeThread.seekerDisplayName}`
+                            : `Chat with Owner: ${activeThread.ownerDisplayName}`}
+                        </p>
+                        <Link
+                          href={`/listings/${activeThread.listingId}`}
+                          className="truncate text-xs font-semibold text-indigo-600 hover:underline"
+                        >
+                          {activeThread.listingTitle} →
+                        </Link>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setVisitOpen((prev) => !prev)}
+                      className="shrink-0 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      📅 Schedule Visit
+                    </button>
                   </div>
+
+                  {visitOpen && (
+                    <div className="flex flex-wrap items-center gap-2 border-b border-indigo-100 bg-indigo-50/60 px-4 py-2.5 text-xs">
+                      <span className="font-semibold text-indigo-900">Quick visit slot:</span>
+                      {["Today at 6:00 PM", "Tomorrow at 11:00 AM", "This Saturday at 4:00 PM"].map(
+                        (slot) => (
+                          <button
+                            key={slot}
+                            type="button"
+                            disabled={sending}
+                            onClick={() => void sendQuickVisit(slot)}
+                            className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 font-medium text-indigo-700 hover:bg-indigo-100"
+                          >
+                            {slot}
+                          </button>
+                        )
+                      )}
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="datetime-local"
+                          aria-label="Custom visit date and time"
+                          value={visitDateTime}
+                          onChange={(e) => setVisitDateTime(e.target.value)}
+                          className="rounded-lg border border-indigo-200 bg-white px-2 py-1 text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={!visitDateTime || sending}
+                          onClick={() =>
+                            void sendQuickVisit(new Date(visitDateTime).toLocaleString())
+                          }
+                          className="rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white disabled:opacity-50"
+                        >
+                          Send
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/60 p-4">
                     {activeThread.messages.map((m) => {

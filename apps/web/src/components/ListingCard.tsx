@@ -38,6 +38,7 @@ interface ListingCardProps {
   onToggleSave?: (id: string) => void;
   compareChecked?: boolean;
   onToggleCompare?: (id: string) => void;
+  showAllInCost?: boolean;
   matchScore?: number;
   matchReasons?: string[];
 }
@@ -48,11 +49,19 @@ export function ListingCard({
   onToggleSave,
   compareChecked = false,
   onToggleCompare,
+  showAllInCost = false,
   matchScore,
   matchReasons,
 }: ListingCardProps) {
   const style = TYPE_STYLES[listing.listingType] ?? TYPE_STYLES.PRIVATE_ROOM;
   const locationLine = [listing.localityName, listing.cityName].filter(Boolean).join(", ");
+  const hasMonthlyExtras =
+    listing.allInMonthlyMinor != null && listing.allInMonthlyMinor > listing.rentMinor;
+  const displayRentMinor =
+    showAllInCost && hasMonthlyExtras ? listing.allInMonthlyMinor! : listing.rentMinor;
+  const whatsappText = encodeURIComponent(
+    `${listing.title} (${formatMoneyMinor(listing.rentMinor, listing.currency)}/mo)${locationLine ? ` in ${locationLine}` : ""} — Check on RentMate AI: ${typeof window !== "undefined" ? window.location.origin : ""}/listings/${listing.id}`
+  );
 
   return (
     <div className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md">
@@ -107,18 +116,33 @@ export function ListingCard({
 
       <div className="flex flex-1 flex-col p-4">
         <div className="flex items-baseline justify-between gap-2">
-          <p className="text-lg font-bold text-slate-900">
-            {formatMoneyMinor(listing.rentMinor, listing.currency)}
-            <span className="text-xs font-normal text-slate-500">
-              {" "}
-              / {listing.billingPeriod.toLowerCase()}
-            </span>
-          </p>
-          {listing.lastConfirmedAt && (
-            <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-              Confirmed
-            </span>
-          )}
+          <div>
+            <p className="text-lg font-bold text-slate-900">
+              {formatMoneyMinor(displayRentMinor, listing.currency)}
+              <span className="text-xs font-normal text-slate-500">
+                {" "}
+                / {listing.billingPeriod.toLowerCase()}
+                {showAllInCost && hasMonthlyExtras ? " (all-in)" : ""}
+              </span>
+            </p>
+            {listing.moveInTotalMinor != null && listing.moveInTotalMinor > listing.rentMinor && (
+              <p className="text-[11px] text-slate-500">
+                Move-in est: {formatMoneyMinor(listing.moveInTotalMinor, listing.currency)}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            {listing.distanceKm != null && (
+              <span className="rounded-md bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">
+                {listing.distanceKm.toFixed(1)} km
+              </span>
+            )}
+            {listing.lastConfirmedAt && (
+              <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                Confirmed
+              </span>
+            )}
+          </div>
         </div>
 
         <Link
@@ -133,6 +157,19 @@ export function ListingCard({
         </p>
 
         <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-medium text-slate-600">
+          {listing.brokerageType === "NO_BROKERAGE" && (
+            <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
+              Zero Brokerage
+            </span>
+          )}
+          {listing.tenantPreference && listing.tenantPreference !== "ANY" && (
+            <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700">
+              {listing.tenantPreference.charAt(0) + listing.tenantPreference.slice(1).toLowerCase()}
+            </span>
+          )}
+          {listing.bhk && (
+            <span className="rounded-md bg-slate-100 px-2 py-0.5">{listing.bhk}</span>
+          )}
           {listing.furnishing && (
             <span className="rounded-md bg-slate-100 px-2 py-0.5">
               {listing.furnishing.replace("_", " ")}
@@ -176,7 +213,16 @@ export function ListingCard({
               {listing.sourceType.replace("_", " ")}
             </span>
           )}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <a
+              href={`https://wa.me/?text=${whatsappText}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Share on WhatsApp"
+              className="font-medium text-emerald-700 hover:text-emerald-800"
+            >
+              Share
+            </a>
             {listing.sourceAttribution?.sourceUrl && (
               <a
                 href={listing.sourceAttribution.sourceUrl}

@@ -242,3 +242,28 @@ async def test_amazon_hyderabad_male_replacement_widens_sparse_nearby_results():
     assert "fd-rep-1" in ids
     assert "fd-mate-2" in ids
     assert "inside" not in res.message.lower()
+
+
+@pytest.mark.anyio
+async def test_category_only_query_find_replacement_searches_active_listings():
+    sample = [
+        {
+            "id": "rep-1",
+            "title": "Room in Prestige High Fields, Financial District",
+            "listingType": "REPLACEMENT",
+            "rentMinor": 1800000,
+            "currency": "INR",
+            "billingPeriod": "MONTHLY",
+            "cityName": "Hyderabad",
+            "localityName": "Financial District",
+        }
+    ]
+    tools = FakeBackendTools(sample)
+    orchestrator = AiSearchOrchestrator(llm=_offline_llm(), tools=tools)
+
+    res = await orchestrator.handle_preview("find replacement")
+    assert res.appliedFilters.listingTypes == ["REPLACEMENT"]
+    assert res.appliedFilters.q is None
+    assert len(res.listings) == 1
+    assert res.listings[0]["id"] == "rep-1"
+    assert len(tools.search_calls) >= 1

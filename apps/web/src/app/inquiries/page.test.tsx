@@ -126,5 +126,22 @@ describe("InquiriesPage", () => {
         init?.method === "POST"
     );
     expect(postCall).toBeDefined();
+
+    // Verify zero-cost visit scheduler sends quick visit request & mobile back button exists
+    expect(screen.getByRole("button", { name: /← All Chats/i })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /Schedule Visit/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Tomorrow at 11:00 AM" }));
+
+    await waitFor(() => {
+      const visitPost = fetchSpy.mock.calls.find(
+        ([url, init]) =>
+          typeof url === "string" &&
+          url.includes("/api/v1/listings/listing-1/chat") &&
+          init?.method === "POST" &&
+          typeof init?.body === "string" &&
+          init.body.includes("Tomorrow at 11:00 AM")
+      );
+      expect(visitPost).toBeDefined();
+    });
   });
 });

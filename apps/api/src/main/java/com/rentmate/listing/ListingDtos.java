@@ -195,7 +195,91 @@ public final class ListingDtos {
             Instant lastConfirmedAt,
             Instant lastSeenAt,
             Map<String, Object> sourceAttribution,
-            Instant publishedAt) {}
+            Instant publishedAt,
+            BrokerageType brokerageType,
+            String tenantPreference,
+            String bhk,
+            Long allInMonthlyMinor,
+            Long moveInTotalMinor,
+            Double distanceKm) {
+
+        public ListingSummaryDto(
+                String id,
+                ListingType listingType,
+                String title,
+                ListingStatus status,
+                SourceType sourceType,
+                Long rentMinor,
+                String currency,
+                BillingPeriod billingPeriod,
+                String countryCode,
+                String cityName,
+                String localityName,
+                FurnishingStatus furnishing,
+                OccupancyType occupancyType,
+                LocalDate availableFrom,
+                String primaryImageUrl,
+                Instant lastConfirmedAt,
+                Instant lastSeenAt,
+                Map<String, Object> sourceAttribution,
+                Instant publishedAt) {
+            this(
+                    id,
+                    listingType,
+                    title,
+                    status,
+                    sourceType,
+                    rentMinor,
+                    currency,
+                    billingPeriod,
+                    countryCode,
+                    cityName,
+                    localityName,
+                    furnishing,
+                    occupancyType,
+                    availableFrom,
+                    primaryImageUrl,
+                    lastConfirmedAt,
+                    lastSeenAt,
+                    sourceAttribution,
+                    publishedAt,
+                    null,
+                    null,
+                    null,
+                    rentMinor,
+                    rentMinor,
+                    null);
+        }
+
+        public ListingSummaryDto withDistanceKm(Double newDistanceKm) {
+            return new ListingSummaryDto(
+                    id,
+                    listingType,
+                    title,
+                    status,
+                    sourceType,
+                    rentMinor,
+                    currency,
+                    billingPeriod,
+                    countryCode,
+                    cityName,
+                    localityName,
+                    furnishing,
+                    occupancyType,
+                    availableFrom,
+                    primaryImageUrl,
+                    lastConfirmedAt,
+                    lastSeenAt,
+                    sourceAttribution,
+                    publishedAt,
+                    brokerageType,
+                    tenantPreference,
+                    bhk,
+                    allInMonthlyMinor,
+                    moveInTotalMinor,
+                    newDistanceKm);
+        }
+    }
 
     public record PresignImageRequest(
             @NotBlank String contentType, @Positive @Max(10_485_760) long fileSizeBytes) {}

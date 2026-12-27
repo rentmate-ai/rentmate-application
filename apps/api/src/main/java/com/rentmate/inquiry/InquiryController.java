@@ -87,6 +87,14 @@ public class InquiryController {
         return ApiResponse.ok(inquiryService.listMyChats(principal.userId()), requestId(request));
     }
 
+    @GetMapping("/users/me/chats/unread-count")
+    public ApiResponse<java.util.Map<String, Long>> unreadChatsCount(
+            @AuthenticationPrincipal AuthenticatedUser principal, HttpServletRequest request) {
+        return ApiResponse.ok(
+                java.util.Map.of("unreadCount", inquiryService.countUnreadChats(principal.userId())),
+                requestId(request));
+    }
+
     @GetMapping("/users/me/blocked-users")
     public ApiResponse<List<BlockedUserDocument>> blockedUsers(
             @AuthenticationPrincipal AuthenticatedUser principal, HttpServletRequest request) {

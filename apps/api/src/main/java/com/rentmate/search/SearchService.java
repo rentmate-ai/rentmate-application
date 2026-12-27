@@ -5,6 +5,7 @@ import com.rentmate.listing.ListingDocument;
 import com.rentmate.listing.ListingDtos.ListingDetailDto;
 import com.rentmate.listing.ListingDtos.ListingSummaryDto;
 import com.rentmate.listing.ListingEnums.ListingStatus;
+import com.rentmate.listing.ListingEnums.ListingType;
 import com.rentmate.listing.ListingService;
 import com.rentmate.property.PropertyDocument;
 import com.rentmate.property.PropertyRepository;
@@ -48,6 +49,12 @@ public class SearchService {
     private static final double EARTH_RADIUS_KM = 6378.1;
     private static final Set<String> LOCATION_NOISE_WORDS =
             Set.of(
+                    "find",
+                    "search",
+                    "show",
+                    "need",
+                    "want",
+                    "looking",
                     "in",
                     "at",
                     "near",
@@ -124,8 +131,26 @@ public class SearchService {
             pageDocs = hasNext ? docs.subList(0, safeLimit) : docs;
         }
 
+        boolean hasGeoTarget = filter.latitude() != null && filter.longitude() != null;
         List<ListingSummaryDto> items =
-                pageDocs.stream().map(listingService::toSummaryDto).toList();
+                pageDocs.stream()
+                        .map(
+                                doc -> {
+                                    ListingSummaryDto dto = listingService.toSummaryDto(doc);
+                                    if (hasGeoTarget) {
+                                        double dist =
+                                                distanceKm(
+                                                        doc,
+                                                        filter.latitude(),
+                                                        filter.longitude());
+                                        if (dist < Double.MAX_VALUE) {
+                                            double rounded = Math.round(dist * 10.0) / 10.0;
+                                            return dto.withDistanceKm(rounded);
+                                        }
+                                    }
+                                    return dto;
+                                })
+                        .toList();
         String nextCursor = hasNext ? encodeCursor(offset + safeLimit) : null;
 
         return new SearchPageResult(new SearchResultsDto(items, total, filter), nextCursor);
@@ -671,6 +696,11 @@ public class SearchService {
         ors.add(Criteria.where("regionalAttributes.customAttributes.value").regex(quoted, "i"));
         if (includeCity) {
             ors.add(Criteria.where("locationSnapshot.cityName").regex(quoted, "i"));
+            if ("replacement".equalsIgnoreCase(term)) {
+                ors.add(Criteria.where("listingType").is(ListingType.REPLACEMENT));
+            } else if ("flatmate".equalsIgnoreCase(term) || "roommate".equalsIgnoreCase(term)) {
+                ors.add(Criteria.where("listingType").is(ListingType.ROOMMATE_WANTED));
+            }
         }
         return new Criteria().orOperator(ors);
     }

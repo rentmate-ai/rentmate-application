@@ -235,11 +235,23 @@ class AiSearchOrchestrator:
                 filters.localities = [extraction.locationQuery]
                 extraction.clarificationQuestion = None
 
+        has_structured_intent = bool(
+            filters.listingTypes
+            or filters.furnishing
+            or filters.occupancy
+            or filters.tenantPreference
+            or filters.maxRentMinor is not None
+            or filters.minRentMinor is not None
+            or filters.amenities
+            or filters.brokerageType
+            or filters.q
+        )
         if (
             extraction.clarificationQuestion
             and not filters.city
             and not filters.localities
             and not filters.postalCode
+            and not has_structured_intent
         ):
             return ChatTurnResponse(
                 conversationId=conversation_id,

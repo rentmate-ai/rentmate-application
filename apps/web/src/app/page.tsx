@@ -6,6 +6,7 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { ListingCard, ListingCardSkeleton } from "@/components/ListingCard";
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { Navbar } from "@/components/Navbar";
+import { VoiceSearchButton } from "@/components/VoiceSearchButton";
 import { apiRequest, getStoredUser } from "@/lib/api";
 import {
   buildExplorePageHref,
@@ -249,7 +250,10 @@ export default function HomePage() {
       .finally(() => setLoadingListings(false));
   }
 
-  const exploreHref = buildExplorePageHref(filters);
+  const exploreHref = buildExplorePageHref(
+    filters,
+    heroMode === "AI" && aiQuery.trim() ? aiQuery : undefined
+  );
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -302,14 +306,23 @@ export default function HomePage() {
 
               <form onSubmit={handleSearchSubmit} className="flex flex-col gap-3 sm:flex-row">
                 {heroMode === "AI" ? (
-                  <input
-                    type="text"
-                    value={aiQuery}
-                    onChange={(e) => setAiQuery(e.target.value)}
-                    aria-label="Search properties with AI"
-                    placeholder="Ask in English or Hinglish — e.g. Koramangala me private room under 18k no brokerage..."
-                    className="flex-1 rounded-xl border border-indigo-300 px-4 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
-                  />
+                  <div className="flex flex-1 items-center gap-2">
+                    <input
+                      type="text"
+                      value={aiQuery}
+                      onChange={(e) => setAiQuery(e.target.value)}
+                      aria-label="Search properties with AI"
+                      placeholder="Ask in English or Hinglish — e.g. Koramangala me private room under 18k no brokerage..."
+                      className="min-w-0 flex-1 rounded-xl border border-indigo-300 px-4 py-3 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+                    />
+                    <VoiceSearchButton
+                      disabled={aiSearching}
+                      onTranscript={(spoken) => {
+                        setAiQuery(spoken);
+                        void handleAiSearch(spoken);
+                      }}
+                    />
+                  </div>
                 ) : (
                   <LocationAutocomplete
                     value={filters.locationText}

@@ -126,6 +126,7 @@ class InquiryServiceTest {
         var afterSeeker = service.sendListingChatMessage("l1", seeker, "Hi, can I visit tomorrow?", null);
         assertThat(afterSeeker.messages()).hasSize(1);
         assertThat(afterSeeker.messages().get(0).senderDisplayName()).isEqualTo("Seeker Priya");
+        assertThat(service.countUnreadChats("owner-1")).isEqualTo(1L);
 
         var afterOwner = service.sendListingChatMessage("l1", owner, "Yes, 5 PM works!", "seeker-1");
         assertThat(afterOwner.messages()).hasSize(2);

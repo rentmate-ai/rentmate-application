@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ClientOnly } from "@/components/ClientOnly";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
+import { VoiceSearchButton } from "@/components/VoiceSearchButton";
 import { aiRequest, formatMoneyMinor, getStoredUser } from "@/lib/api";
 import { useFavorites } from "@/lib/useFavorites";
 import type { ListingSummary } from "@/lib/types";
@@ -523,19 +524,26 @@ export function AiChatWorkspace({ initialConversationId }: { initialConversation
             </div>
           )}
 
-          <form onSubmit={sendMessage} className="flex gap-3 border-t border-slate-200 p-4">
+          <form onSubmit={sendMessage} className="flex gap-2 border-t border-slate-200 p-3 sm:gap-3 sm:p-4">
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask for a flat, private room, or flatmate across India..."
               aria-label="AI search message"
-              className="flex-1 rounded-xl border border-slate-300 px-4 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 sm:px-4"
+            />
+            <VoiceSearchButton
+              disabled={sending}
+              onTranscript={(spoken) => {
+                setInput(spoken);
+                void submitPrompt(spoken);
+              }}
             />
             <button
               type="submit"
               disabled={sending || !input.trim()}
-              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
+              className="shrink-0 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50 sm:px-5"
             >
               Send
             </button>

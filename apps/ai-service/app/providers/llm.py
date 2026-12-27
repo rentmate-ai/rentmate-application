@@ -391,6 +391,15 @@ class LLMService:
                         ]
                     llm_filters = SearchFilters.model_validate(filter_payload)
                     merged_filters = merge_filters(baseline.filters, llm_filters)
+                    if merged_filters.q and merged_filters.listingTypes:
+                        cleaned_q = re.sub(
+                            r"\b(find|search|show|get|need|want|looking|for|a|an|the|replacement|flatmate|roommate|flat|flats|room|rooms|private|shared|entire|furnished|unfurnished|semi-furnished|occupancy)\b",
+                            "",
+                            merged_filters.q,
+                            flags=re.I,
+                        )
+                        cleaned_q = re.sub(r"\s+", " ", cleaned_q).strip(" ,.-")
+                        merged_filters.q = cleaned_q or None
                     if not merged_filters.sort or merged_filters.sort == "RELEVANCE":
                         merged_filters.sort = "NEWEST"
                     if (

@@ -112,6 +112,24 @@ export interface ListingSummary {
     sourceUrl?: string;
   } | null;
   publishedAt?: string | null;
+  brokerageType?: BrokerageType | null;
+  tenantPreference?: TenantPreference | null;
+  bhk?: string | null;
+  allInMonthlyMinor?: number | null;
+  moveInTotalMinor?: number | null;
+  distanceKm?: number | null;
+}
+
+export interface MapPinItem {
+  id: string;
+  title: string;
+  listingType: ListingType;
+  rentMinor: number;
+  currency: string;
+  latitude: number;
+  longitude: number;
+  cityName?: string | null;
+  localityName?: string | null;
 }
 
 export interface ListingDetail {

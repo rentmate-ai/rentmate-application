@@ -342,6 +342,17 @@ public class InquiryService {
         return buildThreadView(tid, listingId, listing.getTitle(), ownerId, seekerId, sender.userId(), docs);
     }
 
+    public long countUnreadChats(String userId) {
+        if (chatMessageRepository == null || userId == null || userId.isBlank()) {
+            return 0L;
+        }
+        return chatMessageRepository
+                .findByOwnerUserIdOrSeekerUserIdOrderByCreatedAtDesc(userId, userId)
+                .stream()
+                .filter(m -> !m.isReadByRecipient() && !userId.equals(m.getSenderUserId()))
+                .count();
+    }
+
     public List<ChatThreadView> listMyChats(String userId) {
         if (chatMessageRepository == null) {
             return List.of();

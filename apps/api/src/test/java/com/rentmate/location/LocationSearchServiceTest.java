@@ -126,5 +126,11 @@ class LocationSearchServiceTest {
         List<LocationSuggestionDto> nearResults = service.suggest("near Gachibowli", "IN", 5);
         assertThat(nearResults).isNotEmpty();
         assertThat(nearResults.get(0).name()).isEqualTo("Gachibowli");
+
+        List<LocationSuggestionDto> localityWithCity =
+                service.suggest("Financial District, Hyderabad", "IN", 1);
+        assertThat(localityWithCity).isNotEmpty();
+        assertThat(localityWithCity.get(0).type()).isEqualTo(LocationType.LOCALITY);
+        assertThat(localityWithCity.get(0).latitude()).isEqualTo(17.4401);
     }
 }

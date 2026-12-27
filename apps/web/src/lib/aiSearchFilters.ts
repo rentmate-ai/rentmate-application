@@ -98,12 +98,20 @@ export function buildSearchQueryParams(
   return qs;
 }
 
-export function buildExplorePageHref(state: SearchFilterState): string {
+export function buildExplorePageHref(
+  state: SearchFilterState,
+  aiPromptText?: string
+): string {
   const qs = new URLSearchParams();
   if (state.city) qs.set("city", state.city);
   if (state.localities) qs.set("localities", state.localities);
   if (state.q) qs.set("q", state.q);
-  else if (!state.city && state.locationText.trim()) qs.set("q", state.locationText.trim());
+  else if (!state.city && !state.localities && state.locationText.trim()) {
+    qs.set("q", state.locationText.trim());
+  }
+  if (aiPromptText && aiPromptText.trim()) {
+    qs.set("aiPrompt", aiPromptText.trim());
+  }
   if (state.listingType) qs.set("listingType", state.listingType);
   if (state.maxRentMajor) qs.set("maxRentMajor", state.maxRentMajor);
   if (state.furnishing) qs.set("furnishing", state.furnishing);
@@ -256,6 +264,13 @@ export async function parsePromptToSearchFilters(
     next.q = trimmed;
   }
 
+  if (!next.listingType) {
+    if (/\b(replacement|replace\s+me|takeover)\b/i.test(trimmed)) next.listingType = "REPLACEMENT";
+    else if (/\b(flatmate|roommate)\b/i.test(trimmed)) next.listingType = "ROOMMATE_WANTED";
+    else if (/\b(private\s+room|single\s+room)\b/i.test(trimmed)) next.listingType = "PRIVATE_ROOM";
+    else if (/\b(shared\s+room|sharing|pg)\b/i.test(trimmed)) next.listingType = "SHARED_ROOM";
+  }
+
   if (!next.tenantPreference) {
     if (/\b(female|girls?|ladies|women)\b/i.test(trimmed)) next.tenantPreference = "FEMALE";
     else if (/\b(male|boys?|gents|men)\b/i.test(trimmed)) next.tenantPreference = "MALE";
@@ -263,17 +278,35 @@ export async function parsePromptToSearchFilters(
     else if (/\bfamil(?:y|ies)\b/i.test(trimmed)) next.tenantPreference = "FAMILY";
   }
 
-  if (next.tenantPreference && next.q) {
-    next.q = next.q
-      .replace(/\b(male|female|bachelors?|family|boys?|girls?|occupancy)\b/gi, "")
+  const hasStructuredFilter = Boolean(
+    next.listingType ||
+      next.furnishing ||
+      next.occupancy ||
+      next.brokerage ||
+      next.tenantPreference ||
+      next.maxRentMajor ||
+      next.amenities.length > 0
+  );
+
+  const stripCategoryWords = (val: string) =>
+    val
+      .replace(
+        /\b(find|search|show|get|need|want|looking|for|a|an|the|replacement|flatmate|roommate|flat|flats|room|rooms|private|shared|entire|furnished|unfurnished|semi-furnished|occupancy|male|female|bachelors?|family|boys?|girls?|no|zero|brokerage)\b/gi,
+        ""
+      )
       .replace(/\s+/g, " ")
       .trim();
+
+  if (next.q && hasStructuredFilter) {
+    next.q = stripCategoryWords(next.q);
   }
 
-  // If landmark/nearby phrase present (or no structured location extracted), try nearby resolver
+  const nonCategoryRemainder = stripCategoryWords(trimmed);
+
+  // If landmark/nearby phrase present (or unparsed place words exist), try nearby resolver
   if (
     next.latitude == null &&
-    (hasLandmarkPhrase(trimmed) || (!next.city && !next.localities))
+    (hasLandmarkPhrase(trimmed) || (!next.city && !next.localities && nonCategoryRemainder.length >= 2))
   ) {
     const place = await resolvePlaceForNearby(trimmed);
     if (place?.latitude != null && place.longitude != null) {
@@ -291,15 +324,20 @@ export async function parsePromptToSearchFilters(
     } else if (place?.city && place.nearbyLocalities.length > 0) {
       next.city = place.city;
       next.localities = place.nearbyLocalities.join(", ");
-      next.locationText = `${next.localities}, ${place.city}`;
+      next.locationText = `${place.nearbyLocalities[0]}, ${place.city}`;
       next.q = "";
       nearbyNote = `Searching nearby areas: ${next.localities}`;
     }
   }
 
+  if (next.latitude != null && next.longitude != null && next.q) {
+    next.q = "";
+  }
+
   if (!next.locationText) {
     if (next.localities && next.city) {
-      next.locationText = `${next.localities}, ${next.city}`;
+      const firstLoc = next.localities.split(",")[0]?.trim();
+      next.locationText = firstLoc ? `${firstLoc}, ${next.city}` : next.city;
     } else if (next.city) {
       next.locationText = next.city;
     } else if (next.localities) {
@@ -307,7 +345,7 @@ export async function parsePromptToSearchFilters(
     }
   }
 
-  if (!next.city && !next.localities && next.latitude == null && !next.q) {
+  if (!next.city && !next.localities && next.latitude == null && !next.q && !hasStructuredFilter) {
     next.q = trimmed;
   }
 

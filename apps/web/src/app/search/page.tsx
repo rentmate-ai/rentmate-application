@@ -7,6 +7,8 @@ import { ClientOnly } from "@/components/ClientOnly";
 import { ListingCard, ListingCardSkeleton } from "@/components/ListingCard";
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { Navbar } from "@/components/Navbar";
+import { OpenStreetMapPanel } from "@/components/OpenStreetMapPanel";
+import { VoiceSearchButton } from "@/components/VoiceSearchButton";
 import { ApiClientError, apiRequest, getStoredUser } from "@/lib/api";
 import {
   buildSearchQueryParams,
@@ -23,6 +25,7 @@ import type {
   ListingSummary,
   ListingType,
   LocationSuggestion,
+  MapPinItem,
   NearbyPlaceSuggestion,
   OccupancyType,
   SearchFacets,
@@ -57,9 +60,16 @@ function SearchPageContent() {
   const initialLng = params.get("longitude");
   const initialAmenities = params.get("amenities");
 
-  const [locationText, setLocationText] = useState(params.get("q") ?? params.get("city") ?? "");
-  const [city, setCity] = useState(params.get("city") ?? "");
-  const [localities, setLocalities] = useState(params.get("localities") ?? "");
+  const initialCity = params.get("city") ?? "";
+  const initialLocalities = params.get("localities") ?? "";
+  const initialLocationLabel =
+    initialLocalities && initialCity
+      ? `${initialLocalities}, ${initialCity}`
+      : initialLocalities || initialCity;
+
+  const [locationText, setLocationText] = useState(initialLocationLabel);
+  const [city, setCity] = useState(initialCity);
+  const [localities, setLocalities] = useState(initialLocalities);
   const [qText, setQText] = useState(params.get("q") ?? "");
   const [latitude, setLatitude] = useState<number | null>(initialLat ? Number(initialLat) : null);
   const [longitude, setLongitude] = useState<number | null>(initialLng ? Number(initialLng) : null);
@@ -100,6 +110,10 @@ function SearchPageContent() {
   const [nearbyNote, setNearbyNote] = useState<string | null>(null);
 
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [viewMode, setViewMode] = useState<"LIST" | "SPLIT">("LIST");
+  const [showAllInCost, setShowAllInCost] = useState(false);
+  const [mapPins, setMapPins] = useState<MapPinItem[]>([]);
+  const [lastQueryString, setLastQueryString] = useState("");
   const { savedIds, toggleFavorite, feedback: favFeedback, clearFeedback } = useFavorites();
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
 
@@ -255,11 +269,17 @@ function SearchPageContent() {
       setItems((prev) => (append ? [...prev, ...result.data.items] : result.data.items));
       setTotalMatching(result.data.totalMatching);
       setNextCursor(result.nextCursor);
+      setLastQueryString(qs.toString());
 
       if (!append) {
         apiRequest<SearchFacets>(`/api/v1/search/facets?${qs.toString()}`, { auth: false })
           .then(setFacets)
           .catch(() => setFacets(null));
+        if (viewMode === "SPLIT") {
+          apiRequest<MapPinItem[]>(`/api/v1/search/map?${qs.toString()}`, { auth: false })
+            .then(setMapPins)
+            .catch(() => setMapPins([]));
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Search failed.");
@@ -270,7 +290,16 @@ function SearchPageContent() {
 
   useEffect(() => {
     const initialAiPrompt = params.get("aiPrompt");
-    if (initialAiPrompt && initialAiPrompt.trim().length >= 3) {
+    const hasStructuredFromUrl = Boolean(
+      params.get("city") ||
+        params.get("localities") ||
+        params.get("latitude") ||
+        params.get("q") ||
+        params.get("listingType") ||
+        params.get("maxRentMajor") ||
+        params.get("tenantPreference")
+    );
+    if (initialAiPrompt && initialAiPrompt.trim().length >= 3 && !hasStructuredFromUrl) {
       void handleAiSearch(undefined, initialAiPrompt);
     } else {
       void runSearch(false, null);
@@ -479,13 +508,22 @@ function SearchPageContent() {
                   className="w-full rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                 />
               </div>
-              <button
-                type="submit"
-                disabled={aiSearching || aiPrompt.trim().length < 2}
-                className="w-full shrink-0 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:from-indigo-700 hover:to-violet-700 disabled:opacity-50 sm:w-auto sm:self-end"
-              >
-                {aiSearching ? "Applying AI filters..." : "Search with AI ✨"}
-              </button>
+              <div className="flex items-center gap-2 sm:self-end">
+                <VoiceSearchButton
+                  disabled={aiSearching}
+                  onTranscript={(spoken) => {
+                    setAiPrompt(spoken);
+                    void handleAiSearch(undefined, spoken);
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={aiSearching || aiPrompt.trim().length < 2}
+                  className="flex-1 shrink-0 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:from-indigo-700 hover:to-violet-700 disabled:opacity-50 sm:flex-initial"
+                >
+                  {aiSearching ? "Applying AI filters..." : "Search with AI ✨"}
+                </button>
+              </div>
             </div>
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
               <span className="font-semibold text-slate-500">Try:</span>
@@ -767,24 +805,63 @@ function SearchPageContent() {
         <span className="font-medium">
           {loading ? "Searching active listings..." : `${totalMatching} active listing(s) found`}
         </span>
-        {facets && facets.cities.length > 0 && (
-          <div className="flex flex-wrap gap-2 text-xs">
-            {facets.cities.slice(0, 5).map((c) => (
-              <button
-                key={c.key}
-                type="button"
-                onClick={() => {
-                  setCity(c.key);
-                  setLocationText(c.key);
-                  void runSearch(false, null, { city: c.key, locationText: c.key });
-                }}
-                className="rounded-full bg-white px-3 py-1 text-slate-700 shadow-xs ring-1 ring-slate-200 hover:bg-indigo-50 hover:text-indigo-700"
-              >
-                {c.key} ({c.count})
-              </button>
-            ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAllInCost((prev) => !prev)}
+            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              showAllInCost
+                ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            {showAllInCost ? "✓ All-in Monthly Cost" : "Show All-in Cost"}
+          </button>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("LIST")}
+              className={`rounded-md px-2.5 py-1 font-semibold ${
+                viewMode === "LIST" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              📋 List
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode("SPLIT");
+                const qStr = lastQueryString || buildSearchQueryParams(buildFilterState(), 12, null).toString();
+                apiRequest<MapPinItem[]>(`/api/v1/search/map?${qStr}`, { auth: false })
+                  .then(setMapPins)
+                  .catch(() => setMapPins([]));
+              }}
+              className={`rounded-md px-2.5 py-1 font-semibold ${
+                viewMode === "SPLIT" ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              🗺️ Split Map
+            </button>
           </div>
-        )}
+          {facets && facets.cities.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              {facets.cities.slice(0, 4).map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  onClick={() => {
+                    setCity(c.key);
+                    setLocationText(c.key);
+                    void runSearch(false, null, { city: c.key, locationText: c.key });
+                  }}
+                  className="rounded-full bg-white px-3 py-1 text-slate-700 shadow-xs ring-1 ring-slate-200 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  {c.key} ({c.count})
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {loading && items.length === 0 ? (
@@ -839,12 +916,39 @@ function SearchPageContent() {
             </Link>
           </div>
         </div>
+      ) : viewMode === "SPLIT" ? (
+        <div className="mt-6 grid gap-5 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-6 lg:max-h-[600px] lg:overflow-y-auto lg:pr-1">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+              {items.map((item) => (
+                <ListingCard
+                  key={item.id}
+                  listing={item}
+                  showAllInCost={showAllInCost}
+                  saved={Boolean(savedIds[item.id])}
+                  onToggleSave={toggleFavorite}
+                  compareChecked={compareIds.includes(item.id)}
+                  onToggleCompare={toggleCompare}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="lg:sticky lg:top-20 lg:col-span-6 lg:self-start">
+            <OpenStreetMapPanel
+              pins={mapPins}
+              centerLat={latitude}
+              centerLng={longitude}
+              radiusKm={radiusKm !== "EXACT" ? Number(radiusKm) : null}
+            />
+          </div>
+        </div>
       ) : (
         <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((item) => (
             <ListingCard
               key={item.id}
               listing={item}
+              showAllInCost={showAllInCost}
               saved={Boolean(savedIds[item.id])}
               onToggleSave={toggleFavorite}
               compareChecked={compareIds.includes(item.id)}

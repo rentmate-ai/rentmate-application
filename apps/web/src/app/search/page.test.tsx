@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import SearchPage from "./page";
 
 vi.mock("next/navigation", () => ({
@@ -297,5 +299,134 @@ describe("SearchPage", () => {
         u.includes("localities=Financial")
     );
     expect(call).toBeDefined();
+
+    // Toggle All-in Monthly Cost and Split Map view (OpenStreetMap)
+    fireEvent.click(screen.getByRole("button", { name: /Show All-in Cost/i }));
+    expect(screen.getByRole("button", { name: /All-in Monthly Cost/i })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /Split Map/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Interactive Map/i)).toBeDefined();
+      const mapCall = fetchMock.mock.calls.find(
+        ([u]) => typeof u === "string" && u.includes("/api/v1/search/map")
+      );
+      expect(mapCall).toBeDefined();
+    });
+  });
+
+  it("does not auto-open LocationAutocomplete suggestions on mount from URL prefill", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [{ id: "hyd-fd", label: "Financial District, Hyderabad", name: "Financial District", cityName: "Hyderabad", type: "LOCALITY", score: 1 }],
+          meta: { requestId: "r1" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    function ControlledAutocomplete() {
+      const [val, setVal] = useState("Financial District, Hyderabad");
+      return <LocationAutocomplete value={val} onChange={setVal} onSelect={vi.fn()} />;
+    }
+
+    render(<ControlledAutocomplete />);
+
+    await new Promise((r) => setTimeout(r, 320));
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Location search"), {
+      target: { value: "Financial" },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Financial District, Hyderabad")).toBeDefined();
+    });
+  });
+
+  it("auto-detects REPLACEMENT category for 'find replacement' without putting text into location or calling resolve-nearby", async () => {
+    const repListing = {
+      id: "rep-only-1",
+      listingType: "REPLACEMENT",
+      title: "Room in Prestige High Fields, Financial District",
+      status: "ACTIVE",
+      sourceType: "USER_POSTED",
+      rentMinor: 1800000,
+      currency: "INR",
+      billingPeriod: "MONTHLY",
+      countryCode: "IN",
+      cityName: "Hyderabad",
+      localityName: "Financial District",
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/ai/alerts/draft-from-text")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              name: "Replacement Listings Alert",
+              filters: {
+                countryCode: "IN",
+                q: "replacement",
+                city: null,
+                localities: [],
+                listingTypes: ["REPLACEMENT"],
+              },
+              summaryTags: ["Type: Replacement"],
+              notificationEnabled: true,
+              fallbackUsed: false,
+              modelUsed: "gemini",
+            },
+            meta: { requestId: "r-ai" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/search/facets")) {
+        return new Response(
+          JSON.stringify({
+            data: { totalActive: 1, listingTypes: [], furnishing: [], cities: [], brokerageTypes: [] },
+            meta: { requestId: "r-fac" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/search/listings") && url.includes("listingType=REPLACEMENT")) {
+        return new Response(
+          JSON.stringify({
+            data: { items: [repListing], totalMatching: 1 },
+            meta: { requestId: "r-rep", nextCursor: null },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ data: { items: [], totalMatching: 0 }, meta: { requestId: "r-init", nextCursor: null } }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    render(<SearchPage />);
+    fireEvent.change(screen.getByLabelText("Search properties with AI"), {
+      target: { value: "find replacement" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search with AI ✨" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Room in Prestige High Fields, Financial District")).toBeDefined();
+    });
+
+    expect((screen.getByLabelText("Location search") as HTMLInputElement).value).toBe("");
+    const nearbyCalled = fetchMock.mock.calls.some(
+      ([u]) => typeof u === "string" && u.includes("resolve-nearby")
+    );
+    expect(nearbyCalled).toBe(false);
+
+    const searchCall = fetchMock.mock.calls.find(
+      ([u]) => typeof u === "string" && u.includes("/api/v1/search/listings") && u.includes("listingType=REPLACEMENT")
+    );
+    expect(searchCall).toBeDefined();
+    expect(String(searchCall![0])).not.toContain("q=replacement");
   });
 });
