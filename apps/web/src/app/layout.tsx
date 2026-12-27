@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { VisitorTracker } from "@/components/VisitorTracker";
 import "./globals.css";
 
 export const viewport: Viewport = {
@@ -24,6 +25,7 @@ export default function RootLayout({
         className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900 antialiased"
       >
         {children}
+        <VisitorTracker />
       </body>
     </html>
   );

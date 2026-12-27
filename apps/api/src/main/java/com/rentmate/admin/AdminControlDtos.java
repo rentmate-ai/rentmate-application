@@ -25,7 +25,36 @@ public final class AdminControlDtos {
             long pendingReviewListings,
             long openReports,
             long totalReviews,
-            long registeredSources) {}
+            long registeredSources,
+            long todayUniqueVisitors,
+            long totalPageViews) {
+
+        public AdminOverviewDto(
+                long totalUsers,
+                long activeUsers,
+                long blockedUsers,
+                long totalListings,
+                long activeListings,
+                long blockedListings,
+                long pendingReviewListings,
+                long openReports,
+                long totalReviews,
+                long registeredSources) {
+            this(
+                    totalUsers,
+                    activeUsers,
+                    blockedUsers,
+                    totalListings,
+                    activeListings,
+                    blockedListings,
+                    pendingReviewListings,
+                    openReports,
+                    totalReviews,
+                    registeredSources,
+                    0L,
+                    0L);
+        }
+    }
 
     public record AdminUserDetailDto(
             String id,

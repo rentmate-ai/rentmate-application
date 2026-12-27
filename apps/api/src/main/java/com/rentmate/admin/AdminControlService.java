@@ -5,6 +5,8 @@ import com.rentmate.admin.AdminControlDtos.AdminOverviewDto;
 import com.rentmate.admin.AdminControlDtos.AdminReviewDetailDto;
 import com.rentmate.admin.AdminControlDtos.AdminUserDetailDto;
 import com.rentmate.admin.AdminControlDtos.BlockUserRequest;
+import com.rentmate.analytics.AnalyticsDtos.QuickVisitorSummary;
+import com.rentmate.analytics.AnalyticsService;
 import com.rentmate.audit.AuditEventDocument;
 import com.rentmate.audit.AuditEventRepository;
 import com.rentmate.audit.AuditService;
@@ -40,6 +42,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -57,6 +60,12 @@ public class AdminControlService {
     private final ListingService listingService;
     private final S3MediaService s3MediaService;
     private final AuditService auditService;
+    private AnalyticsService analyticsService;
+
+    @Autowired(required = false)
+    public void setAnalyticsService(AnalyticsService analyticsService) {
+        this.analyticsService = analyticsService;
+    }
 
     public AdminControlService(
             UserRepository userRepository,
@@ -116,6 +125,10 @@ public class AdminControlService {
                         .filter(r -> ReviewService.STATUS_VISIBLE.equals(r.getStatus()))
                         .count();
         long sources = sourceProviderRepository.count();
+        QuickVisitorSummary visitorSummary =
+                analyticsService != null
+                        ? analyticsService.getQuickVisitorSummary()
+                        : new QuickVisitorSummary(0L, 0L);
 
         return new AdminOverviewDto(
                 users.size(),
@@ -127,7 +140,9 @@ public class AdminControlService {
                 pendingListings,
                 openReports,
                 visibleReviews,
-                sources);
+                sources,
+                visitorSummary.todayUniqueVisitors(),
+                visitorSummary.totalPageViews());
     }
 
     public List<AdminUserDetailDto> listUsers(String q, UserStatus status, UserRole role) {

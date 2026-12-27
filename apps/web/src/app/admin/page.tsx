@@ -5,12 +5,14 @@ import { useCallback, useEffect, useState } from "react";
 import { Navbar } from "@/components/Navbar";
 import { ApiClientError, apiRequest, formatMoneyMinor } from "@/lib/api";
 import type {
+  AdminAnalytics,
   AdminIngestionRun,
   AdminListingDetail,
   AdminOverview,
   AdminReviewDetail,
   AdminSourceView,
   AdminUserDetail,
+  AnalyticsLabelCount,
   AppFeedbackItem,
   AppFeedbackListResponse,
   AuditEventItem,
@@ -19,6 +21,7 @@ import type {
 type AdminTab =
   | "USERS"
   | "LISTINGS"
+  | "ANALYTICS"
   | "FETCH_JOBS"
   | "REVIEWS"
   | "APP_FEEDBACK"
@@ -39,6 +42,7 @@ const ALL_ROLES = ["SEEKER", "OWNER", "TENANT", "BROKER", "DATA_OPS", "ADMIN"] a
 export default function AdminDashboardPage() {
   const [activeTab, setActiveTab] = useState<AdminTab>("USERS");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
   const [users, setUsers] = useState<AdminUserDetail[]>([]);
   const [listings, setListings] = useState<AdminListingDetail[]>([]);
   const [reviews, setReviews] = useState<AdminReviewDetail[]>([]);
@@ -131,6 +135,11 @@ export default function AdminDashboardPage() {
     setRuns(runData);
   }, []);
 
+  const loadAnalytics = useCallback(async () => {
+    const data = await apiRequest<AdminAnalytics>("/api/v1/admin/analytics");
+    setAnalytics(data);
+  }, []);
+
   const loadAll = useCallback(async () => {
     setError(null);
     try {
@@ -150,7 +159,9 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     if (error) return;
-    if (activeTab === "REVIEWS") {
+    if (activeTab === "ANALYTICS") {
+      loadAnalytics().catch(() => {});
+    } else if (activeTab === "REVIEWS") {
       loadReviews().catch(() => {});
     } else if (activeTab === "APP_FEEDBACK") {
       loadAppFeedback().catch(() => {});
@@ -161,7 +172,16 @@ export default function AdminDashboardPage() {
     } else if (activeTab === "AUDIT") {
       loadAuditLogs().catch(() => {});
     }
-  }, [activeTab, error, loadReviews, loadAppFeedback, loadFetchJobs, loadReports, loadAuditLogs]);
+  }, [
+    activeTab,
+    error,
+    loadAnalytics,
+    loadReviews,
+    loadAppFeedback,
+    loadFetchJobs,
+    loadReports,
+    loadAuditLogs,
+  ]);
 
   async function confirmBlockUser() {
     if (!blockTargetUser) return;
@@ -500,7 +520,7 @@ export default function AdminDashboardPage() {
         )}
 
         {overview && (
-          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <StatCard label="Total Users" value={overview.totalUsers} sub={`${overview.activeUsers} active`} />
             <StatCard
               label="Blocked Users"
@@ -522,6 +542,11 @@ export default function AdminDashboardPage() {
               value={overview.totalReviews}
               sub={`${overview.registeredSources} feeds`}
             />
+            <StatCard
+              label="Visitors Today"
+              value={overview.todayUniqueVisitors ?? 0}
+              sub={`${overview.totalPageViews ?? 0} total views`}
+            />
           </div>
         )}
 
@@ -532,6 +557,7 @@ export default function AdminDashboardPage() {
                 [
                   { id: "USERS", label: `Users (${users.length})` },
                   { id: "LISTINGS", label: `All Posts (${listings.length})` },
+                  { id: "ANALYTICS", label: "📊 Analytics & Visitors" },
                   { id: "FETCH_JOBS", label: "External Fetch Jobs (LLM)" },
                   { id: "REVIEWS", label: "Listing Reviews" },
                   { id: "APP_FEEDBACK", label: "App Feedback" },
@@ -1404,9 +1430,215 @@ export default function AdminDashboardPage() {
                 )}
               </section>
             )}
+
+            {activeTab === "ANALYTICS" && (
+              <section className="mt-5 space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      Visitor &amp; Platform Analytics
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Real-time web traffic, device mix, engagement funnels, and supply distribution across India.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadAnalytics()}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    ↻ Refresh Analytics
+                  </button>
+                </div>
+
+                {!analytics ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                    Loading analytics metrics...
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <StatCard
+                        label="Today Unique Visitors"
+                        value={analytics.todayUniqueVisitors}
+                        sub={`${analytics.todayPageViews} page views today`}
+                      />
+                      <StatCard
+                        label="7-Day Unique Visitors"
+                        value={analytics.last7DaysUniqueVisitors}
+                        sub={`${analytics.last7DaysPageViews} page views (7d)`}
+                      />
+                      <StatCard
+                        label="All-Time Visitors"
+                        value={analytics.uniqueVisitors}
+                        sub={`${analytics.totalPageViews} total views · ${analytics.last30DaysUniqueVisitors} (30d)`}
+                      />
+                      <StatCard
+                        label="7d Visitor Auth Split"
+                        value={analytics.signedInVisitors7d}
+                        sub={`signed-in · ${analytics.anonymousVisitors7d} guest visitors`}
+                      />
+                      <StatCard
+                        label="Growth (Last 7 Days)"
+                        value={analytics.newUsersLast7Days}
+                        sub={`new users · ${analytics.newListingsLast7Days} new posts`}
+                      />
+                      <StatCard
+                        label="Chat & Inquiries"
+                        value={analytics.totalChatMessages + analytics.totalInquiries}
+                        sub={`${analytics.activeChatThreads} active threads · ${analytics.totalInquiries} inquiries`}
+                      />
+                      <StatCard
+                        label="Saved & Alerts"
+                        value={analytics.totalSavedFavorites}
+                        sub={`saved posts · ${analytics.totalSavedSearches} alerts`}
+                      />
+                      <StatCard
+                        label="App Feedback Count"
+                        value={analytics.totalAppFeedback}
+                        sub={
+                          analytics.averageAppRating != null
+                            ? `Avg rating: ${analytics.averageAppRating}/5 ★`
+                            : "No ratings yet"
+                        }
+                      />
+                    </div>
+
+                    <div className="rounded-2xl border border-slate-200 bg-white p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900">
+                          14-Day Visitor &amp; Page View Trend (IST)
+                        </h3>
+                        <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="h-2.5 w-2.5 rounded-sm bg-indigo-200" /> Page Views
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span className="h-2.5 w-2.5 rounded-sm bg-indigo-600" /> Unique Visitors
+                          </span>
+                        </div>
+                      </div>
+                      {(() => {
+                        const maxViews = Math.max(
+                          1,
+                          ...analytics.dailyTraffic.map((d) => d.pageViews)
+                        );
+                        return (
+                          <div className="mt-4 grid grid-cols-7 gap-2 sm:grid-cols-14">
+                            {analytics.dailyTraffic.map((pt) => {
+                              const viewPct = Math.max(4, Math.round((pt.pageViews / maxViews) * 100));
+                              const uniqPct = Math.max(
+                                pt.uniqueVisitors > 0 ? 4 : 0,
+                                Math.round((pt.uniqueVisitors / maxViews) * 100)
+                              );
+                              return (
+                                <div
+                                  key={pt.date}
+                                  title={`${pt.date}: ${pt.uniqueVisitors} visitors, ${pt.pageViews} views`}
+                                  className="flex flex-col items-center gap-1"
+                                >
+                                  <div className="flex h-28 w-full items-end justify-center gap-0.5 rounded-lg bg-slate-50 px-1 pt-2">
+                                    <div
+                                      style={{ height: `${viewPct}%` }}
+                                      className="w-2 rounded-t bg-indigo-200"
+                                    />
+                                    <div
+                                      style={{ height: `${uniqPct}%` }}
+                                      className="w-2 rounded-t bg-indigo-600"
+                                    />
+                                  </div>
+                                  <span className="text-[10px] font-medium text-slate-500">
+                                    {pt.date.slice(5)}
+                                  </span>
+                                  <span className="text-[10px] font-bold text-slate-700">
+                                    {pt.uniqueVisitors}/{pt.pageViews}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    <div className="grid gap-5 lg:grid-cols-2">
+                      <BreakdownCard
+                        title="Top Visited Pages"
+                        items={analytics.topPages}
+                        emptyText="No page views recorded yet."
+                        barColor="bg-indigo-600"
+                      />
+                      <BreakdownCard
+                        title="Visitor Device Mix"
+                        items={analytics.deviceBreakdown}
+                        emptyText="No device telemetry yet."
+                        barColor="bg-violet-600"
+                      />
+                      <BreakdownCard
+                        title="Active Listings by City"
+                        items={analytics.listingsByCity}
+                        emptyText="No active listings yet."
+                        barColor="bg-emerald-600"
+                      />
+                      <BreakdownCard
+                        title="Active Listings by Category"
+                        items={analytics.listingsByCategory}
+                        emptyText="No active categories yet."
+                        barColor="bg-amber-500"
+                      />
+                      <BreakdownCard
+                        title="Inventory by Source"
+                        items={analytics.listingsBySource}
+                        emptyText="No source breakdown yet."
+                        barColor="bg-sky-600"
+                      />
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
           </>
         )}
       </main>
+    </div>
+  );
+}
+
+function BreakdownCard({
+  title,
+  items,
+  emptyText,
+  barColor,
+}: {
+  title: string;
+  items: AnalyticsLabelCount[];
+  emptyText: string;
+  barColor: string;
+}) {
+  const maxVal = Math.max(1, ...items.map((i) => i.count));
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5">
+      <h3 className="text-sm font-bold text-slate-900">{title}</h3>
+      {items.length === 0 ? (
+        <p className="mt-3 text-xs text-slate-500">{emptyText}</p>
+      ) : (
+        <div className="mt-3 space-y-2.5">
+          {items.map((item) => {
+            const pct = Math.max(4, Math.round((item.count / maxVal) * 100));
+            return (
+              <div key={item.label} className="space-y-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-slate-700">{item.label}</span>
+                  <span className="shrink-0 font-bold text-slate-900">{item.count}</span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                  <div style={{ width: `${pct}%` }} className={`h-full rounded-full ${barColor}`} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

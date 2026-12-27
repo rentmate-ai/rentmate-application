@@ -368,6 +368,46 @@ export interface AdminOverview {
   openReports: number;
   totalReviews: number;
   registeredSources: number;
+  todayUniqueVisitors?: number;
+  totalPageViews?: number;
+}
+
+export interface DailyTrafficPoint {
+  date: string;
+  pageViews: number;
+  uniqueVisitors: number;
+}
+
+export interface AnalyticsLabelCount {
+  label: string;
+  count: number;
+}
+
+export interface AdminAnalytics {
+  totalPageViews: number;
+  uniqueVisitors: number;
+  todayPageViews: number;
+  todayUniqueVisitors: number;
+  last7DaysPageViews: number;
+  last7DaysUniqueVisitors: number;
+  last30DaysUniqueVisitors: number;
+  signedInVisitors7d: number;
+  anonymousVisitors7d: number;
+  newUsersLast7Days: number;
+  newListingsLast7Days: number;
+  totalInquiries: number;
+  totalChatMessages: number;
+  activeChatThreads: number;
+  totalSavedFavorites: number;
+  totalSavedSearches: number;
+  averageAppRating?: number | null;
+  totalAppFeedback: number;
+  dailyTraffic: DailyTrafficPoint[];
+  topPages: AnalyticsLabelCount[];
+  deviceBreakdown: AnalyticsLabelCount[];
+  listingsByCity: AnalyticsLabelCount[];
+  listingsByCategory: AnalyticsLabelCount[];
+  listingsBySource: AnalyticsLabelCount[];
 }
 
 export interface AdminUserDetail {

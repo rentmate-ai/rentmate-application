@@ -44,6 +44,39 @@ describe("AdminDashboardPage", () => {
           openReports: 0,
           totalReviews: 1,
           registeredSources: 0,
+          todayUniqueVisitors: 18,
+          totalPageViews: 47,
+        };
+      }
+      if (path === "/api/v1/admin/analytics") {
+        return {
+          totalPageViews: 47,
+          uniqueVisitors: 29,
+          todayPageViews: 24,
+          todayUniqueVisitors: 18,
+          last7DaysPageViews: 42,
+          last7DaysUniqueVisitors: 25,
+          last30DaysUniqueVisitors: 29,
+          signedInVisitors7d: 11,
+          anonymousVisitors7d: 14,
+          newUsersLast7Days: 6,
+          newListingsLast7Days: 4,
+          totalInquiries: 8,
+          totalChatMessages: 19,
+          activeChatThreads: 5,
+          totalSavedFavorites: 12,
+          totalSavedSearches: 7,
+          averageAppRating: 4.8,
+          totalAppFeedback: 5,
+          dailyTraffic: [
+            { date: "2026-12-26", pageViews: 23, uniqueVisitors: 11 },
+            { date: "2026-12-27", pageViews: 24, uniqueVisitors: 18 },
+          ],
+          topPages: [{ label: "/search", count: 21 }],
+          deviceBreakdown: [{ label: "MOBILE", count: 16 }],
+          listingsByCity: [{ label: "Hyderabad", count: 9 }],
+          listingsByCategory: [{ label: "REPLACEMENT", count: 5 }],
+          listingsBySource: [{ label: "USER POSTED", count: 6 }],
         };
       }
       if (path.startsWith("/api/v1/admin/users?")) {
@@ -156,6 +189,15 @@ describe("AdminDashboardPage", () => {
         "/api/v1/admin/sources",
         expect.objectContaining({ method: "POST" })
       );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Analytics & Visitors/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Visitor & Platform Analytics/i)).toBeTruthy();
+      expect(screen.getByText("Today Unique Visitors")).toBeTruthy();
+      expect(screen.getByText("/search")).toBeTruthy();
+      expect(screen.getByText("Hyderabad")).toBeTruthy();
     });
   });
 });
