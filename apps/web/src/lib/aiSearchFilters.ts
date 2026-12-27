@@ -8,6 +8,7 @@ import type {
   NearbyPlaceSuggestion,
   OccupancyType,
   SearchResults,
+  TenantPreference,
 } from "@/lib/types";
 
 export interface SearchFilterState {
@@ -23,6 +24,7 @@ export interface SearchFilterState {
   furnishing: FurnishingStatus | "";
   occupancy: OccupancyType | "";
   brokerage: BrokerageType | "";
+  tenantPreference: TenantPreference | "";
   amenities: string[];
   sort: string;
 }
@@ -40,6 +42,7 @@ export const EMPTY_SEARCH_FILTERS: SearchFilterState = {
   furnishing: "",
   occupancy: "",
   brokerage: "",
+  tenantPreference: "",
   amenities: [],
   sort: "RELEVANCE",
 };
@@ -67,7 +70,7 @@ export function buildSearchQueryParams(
     qs.set("q", (state.q.trim() || state.locationText.trim()));
   }
 
-  if (!useGeoRadius && state.localities.trim()) {
+  if (state.localities.trim()) {
     qs.set("localities", state.localities.trim());
   }
   if (useGeoRadius && state.latitude != null && state.longitude != null) {
@@ -83,6 +86,9 @@ export function buildSearchQueryParams(
   if (state.furnishing) qs.set("furnishing", state.furnishing);
   if (state.occupancy) qs.set("occupancy", state.occupancy);
   if (state.brokerage) qs.set("brokerageType", state.brokerage);
+  if (state.tenantPreference && state.tenantPreference !== "ANY") {
+    qs.set("tenantPreference", state.tenantPreference);
+  }
   if (state.amenities.length > 0) {
     qs.set("amenities", state.amenities.join(","));
   }
@@ -103,6 +109,9 @@ export function buildExplorePageHref(state: SearchFilterState): string {
   if (state.furnishing) qs.set("furnishing", state.furnishing);
   if (state.occupancy) qs.set("occupancy", state.occupancy);
   if (state.brokerage) qs.set("brokerageType", state.brokerage);
+  if (state.tenantPreference && state.tenantPreference !== "ANY") {
+    qs.set("tenantPreference", state.tenantPreference);
+  }
   if (state.amenities.length > 0) qs.set("amenities", state.amenities.join(","));
   if (state.latitude != null && state.longitude != null && state.radiusKm !== "EXACT") {
     qs.set("latitude", String(state.latitude));
@@ -236,12 +245,29 @@ export async function parsePromptToSearchFilters(
     if (typeof f.brokerageType === "string" && f.brokerageType) {
       next.brokerage = f.brokerageType as BrokerageType;
     }
+    if (typeof f.tenantPreference === "string" && f.tenantPreference) {
+      next.tenantPreference = f.tenantPreference as TenantPreference;
+    }
     if (Array.isArray(f.amenities) && f.amenities.length > 0) {
       next.amenities = f.amenities.map((a) => String(a));
     }
   } catch {
     // Keep basic fallback query if draft-from-text fails
     next.q = trimmed;
+  }
+
+  if (!next.tenantPreference) {
+    if (/\b(female|girls?|ladies|women)\b/i.test(trimmed)) next.tenantPreference = "FEMALE";
+    else if (/\b(male|boys?|gents|men)\b/i.test(trimmed)) next.tenantPreference = "MALE";
+    else if (/\bbachelors?\b/i.test(trimmed)) next.tenantPreference = "BACHELORS";
+    else if (/\bfamil(?:y|ies)\b/i.test(trimmed)) next.tenantPreference = "FAMILY";
+  }
+
+  if (next.tenantPreference && next.q) {
+    next.q = next.q
+      .replace(/\b(male|female|bachelors?|family|boys?|girls?|occupancy)\b/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
   }
 
   // If landmark/nearby phrase present (or no structured location extracted), try nearby resolver
@@ -253,15 +279,20 @@ export async function parsePromptToSearchFilters(
     if (place?.latitude != null && place.longitude != null) {
       const rad = String(Math.round(place.suggestedRadiusKm || 5));
       next.city = place.city ?? next.city;
+      if (!next.localities && place.nearbyLocalities.length > 0) {
+        next.localities = place.nearbyLocalities.join(", ");
+      }
       next.latitude = place.latitude;
       next.longitude = place.longitude;
       next.radiusKm = rad;
       next.locationText = place.landmarkLabel;
+      next.q = "";
       nearbyNote = `Searching within ${rad} km of ${place.landmarkLabel}`;
     } else if (place?.city && place.nearbyLocalities.length > 0) {
       next.city = place.city;
       next.localities = place.nearbyLocalities.join(", ");
       next.locationText = `${next.localities}, ${place.city}`;
+      next.q = "";
       nearbyNote = `Searching nearby areas: ${next.localities}`;
     }
   }

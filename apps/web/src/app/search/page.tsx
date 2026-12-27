@@ -26,6 +26,7 @@ import type {
   NearbyPlaceSuggestion,
   OccupancyType,
   SearchFacets,
+  TenantPreference,
 } from "@/lib/types";
 
 const CATEGORY_PILLS: { value: ListingType | ""; label: string }[] = [
@@ -77,6 +78,9 @@ function SearchPageContent() {
   const [brokerage, setBrokerage] = useState<BrokerageType | "">(
     (params.get("brokerageType") as BrokerageType) ?? ""
   );
+  const [tenantPreference, setTenantPreference] = useState<TenantPreference | "">(
+    (params.get("tenantPreference") as TenantPreference) ?? ""
+  );
   const [amenities, setAmenities] = useState<string[]>(
     initialAmenities ? initialAmenities.split(",").filter(Boolean) : []
   );
@@ -113,6 +117,8 @@ function SearchPageContent() {
       furnishing: overrides?.furnishing !== undefined ? overrides.furnishing : furnishing,
       occupancy: overrides?.occupancy !== undefined ? overrides.occupancy : occupancy,
       brokerage: overrides?.brokerage !== undefined ? overrides.brokerage : brokerage,
+      tenantPreference:
+        overrides?.tenantPreference !== undefined ? overrides.tenantPreference : tenantPreference,
       amenities: overrides?.amenities !== undefined ? overrides.amenities : amenities,
       sort: overrides?.sort !== undefined ? overrides.sort : sort,
     };
@@ -149,13 +155,19 @@ function SearchPageContent() {
             state.radiusKm !== "EXACT"
               ? state.radiusKm
               : String(Math.round(resolvedLandmark.suggestedRadiusKm || 5));
+          const nearbyLocs =
+            resolvedLandmark.nearbyLocalities.length > 0
+              ? resolvedLandmark.nearbyLocalities.join(", ")
+              : effectiveState.localities;
           setCity(resolvedLandmark.city ?? "");
+          if (nearbyLocs) setLocalities(nearbyLocs);
           setLatitude(resolvedLandmark.latitude);
           setLongitude(resolvedLandmark.longitude);
           setRadiusKm(nextRad);
           effectiveState = {
             ...effectiveState,
             city: resolvedLandmark.city ?? "",
+            localities: nearbyLocs,
             latitude: resolvedLandmark.latitude,
             longitude: resolvedLandmark.longitude,
             radiusKm: nextRad,
@@ -292,6 +304,7 @@ function SearchPageContent() {
       setFurnishing(f.furnishing);
       setOccupancy(f.occupancy);
       setBrokerage(f.brokerage);
+      setTenantPreference(f.tenantPreference);
       setAmenities(f.amenities);
       setSort(f.sort);
       setAiAppliedTags(parsed.summaryTags);
@@ -350,6 +363,7 @@ function SearchPageContent() {
     setFurnishing("");
     setOccupancy("");
     setBrokerage("");
+    setTenantPreference("");
     setAmenities([]);
     setSort("RELEVANCE");
     void runSearch(false, null, {
@@ -365,6 +379,7 @@ function SearchPageContent() {
       furnishing: "",
       occupancy: "",
       brokerage: "",
+      tenantPreference: "",
       amenities: [],
       sort: "RELEVANCE",
     });
@@ -396,6 +411,7 @@ function SearchPageContent() {
             occupancy: occupancy ? [occupancy] : null,
             amenities,
             brokerageType: brokerage || null,
+            tenantPreference: tenantPreference || null,
             sort,
           },
         }),
@@ -421,6 +437,7 @@ function SearchPageContent() {
       furnishing ||
       occupancy ||
       brokerage ||
+      tenantPreference ||
       amenities.length > 0
   );
 
@@ -664,6 +681,22 @@ function SearchPageContent() {
               <option value="TRIPLE">Triple</option>
             </select>
             <select
+              aria-label="Tenant preference filter"
+              value={tenantPreference}
+              onChange={(e) => {
+                const next = e.target.value as TenantPreference | "";
+                setTenantPreference(next);
+                void runSearch(false, null, { tenantPreference: next });
+              }}
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5"
+            >
+              <option value="">Any Flatmate / Tenant</option>
+              <option value="MALE">Male</option>
+              <option value="FEMALE">Female</option>
+              <option value="BACHELORS">Bachelors</option>
+              <option value="FAMILY">Family</option>
+            </select>
+            <select
               aria-label="Sort listings"
               value={sort}
               onChange={(e) => {
@@ -673,6 +706,7 @@ function SearchPageContent() {
               className="rounded-lg border border-slate-300 px-2.5 py-1.5"
             >
               <option value="RELEVANCE">Sort: Relevance</option>
+              <option value="NEAREST">Sort: Nearest</option>
               <option value="NEWEST">Sort: Newest</option>
               <option value="PRICE_ASC">Price: Low to High</option>
               <option value="PRICE_DESC">Price: High to Low</option>

@@ -22,7 +22,8 @@ public final class SearchDtos {
         NEWEST,
         PRICE_ASC,
         PRICE_DESC,
-        RECENTLY_CONFIRMED
+        RECENTLY_CONFIRMED,
+        NEAREST
     }
 
     public record SearchFilter(
@@ -50,7 +51,64 @@ public final class SearchDtos {
             List<String> amenities,
             BrokerageType brokerageType,
             SourceType sourceType,
-            SearchSort sort) {}
+            String tenantPreference,
+            SearchSort sort) {
+
+        public SearchFilter(
+                String q,
+                String countryCode,
+                String city,
+                List<String> localities,
+                String postalCode,
+                Double latitude,
+                Double longitude,
+                Double radiusKm,
+                Double swLat,
+                Double swLng,
+                Double neLat,
+                Double neLng,
+                List<ListingType> listingTypes,
+                List<PropertyType> propertyTypes,
+                String currency,
+                Long minRentMinor,
+                Long maxRentMinor,
+                BillingPeriod billingPeriod,
+                LocalDate availableFrom,
+                List<FurnishingStatus> furnishing,
+                List<OccupancyType> occupancy,
+                List<String> amenities,
+                BrokerageType brokerageType,
+                SourceType sourceType,
+                SearchSort sort) {
+            this(
+                    q,
+                    countryCode,
+                    city,
+                    localities,
+                    postalCode,
+                    latitude,
+                    longitude,
+                    radiusKm,
+                    swLat,
+                    swLng,
+                    neLat,
+                    neLng,
+                    listingTypes,
+                    propertyTypes,
+                    currency,
+                    minRentMinor,
+                    maxRentMinor,
+                    billingPeriod,
+                    availableFrom,
+                    furnishing,
+                    occupancy,
+                    amenities,
+                    brokerageType,
+                    sourceType,
+                    null,
+                    sort);
+        }
+    }
 
     public record SearchResultsDto(
             List<ListingSummaryDto> items,

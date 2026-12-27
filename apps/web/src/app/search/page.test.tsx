@@ -210,4 +210,92 @@ describe("SearchPage", () => {
     );
     expect(filteredCall).toBeDefined();
   });
+
+  it("extracts tenantPreference=MALE and nearby Financial District for Amazon Hyderabad replacement search", async () => {
+    const fdListing = {
+      id: "fd-male-1",
+      listingType: "REPLACEMENT",
+      title: "Male replacement in Financial District near Amazon",
+      status: "ACTIVE",
+      sourceType: "USER_POSTED",
+      rentMinor: 2100000,
+      currency: "INR",
+      billingPeriod: "MONTHLY",
+      countryCode: "IN",
+      cityName: "Hyderabad",
+      localityName: "Financial District",
+      furnishing: "FURNISHED",
+      occupancyType: "SINGLE",
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/ai/alerts/draft-from-text")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              name: "Male Replacement in Hyderabad",
+              filters: {
+                city: "Hyderabad",
+                localities: ["Financial District", "Nanakramguda"],
+                listingTypes: ["REPLACEMENT"],
+                tenantPreference: "MALE",
+                latitude: 17.4192,
+                longitude: 78.3425,
+                radiusKm: 8,
+              },
+              summaryTags: ["City: Hyderabad", "For Male"],
+              notificationEnabled: true,
+              fallbackUsed: false,
+              modelUsed: "deterministic-fallback",
+            },
+            meta: { requestId: "r-ai" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/v1/search/facets")) {
+        return new Response(
+          JSON.stringify({
+            data: { totalActive: 1, listingTypes: [], furnishing: [], cities: [], brokerageTypes: [] },
+            meta: { requestId: "r-fac" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("tenantPreference=MALE") && url.includes("listingType=REPLACEMENT")) {
+        return new Response(
+          JSON.stringify({
+            data: { items: [fdListing], totalMatching: 1 },
+            meta: { requestId: "r-fd", nextCursor: null },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ data: { items: [], totalMatching: 0 }, meta: { requestId: "r-init", nextCursor: null } }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    render(<SearchPage />);
+    fireEvent.change(screen.getByLabelText("Search properties with AI"), {
+      target: { value: "find replacement male occupancy flat near amazon hyderabad office" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search with AI ✨" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Male replacement in Financial District near Amazon")).toBeDefined();
+    });
+
+    expect((screen.getByLabelText("Tenant preference filter") as HTMLSelectElement).value).toBe("MALE");
+    const call = fetchMock.mock.calls.find(
+      ([u]) =>
+        typeof u === "string" &&
+        u.includes("/api/v1/search/listings") &&
+        u.includes("tenantPreference=MALE") &&
+        u.includes("localities=Financial")
+    );
+    expect(call).toBeDefined();
+  });
 });

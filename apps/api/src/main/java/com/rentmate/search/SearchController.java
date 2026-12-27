@@ -64,6 +64,7 @@ public class SearchController {
             @RequestParam(required = false) List<String> amenities,
             @RequestParam(required = false) BrokerageType brokerageType,
             @RequestParam(required = false) SourceType sourceType,
+            @RequestParam(required = false) String tenantPreference,
             @RequestParam(required = false, defaultValue = "RELEVANCE") SearchSort sort,
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "20") int limit,
@@ -94,6 +95,7 @@ public class SearchController {
                         amenities,
                         brokerageType,
                         sourceType,
+                        tenantPreference,
                         sort);
         SearchService.SearchPageResult page = searchService.searchListings(filter, cursor, limit);
         return ApiResponse.ok(page.results(), requestId(request), page.nextCursor());

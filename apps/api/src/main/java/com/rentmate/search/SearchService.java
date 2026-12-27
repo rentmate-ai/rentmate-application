@@ -100,12 +100,29 @@ public class SearchService {
 
         Query query = Query.query(criteria);
         query.with(resolveSort(filter.sort()));
-        query.skip(offset);
-        query.limit(safeLimit + 1);
+        boolean needsPreferenceOrGeoRank =
+                (filter.latitude() != null && filter.longitude() != null
+                                && (filter.sort() == SearchSort.NEAREST
+                                        || filter.sort() == SearchSort.RELEVANCE))
+                        || filter.tenantPreference() != null;
 
-        List<ListingDocument> docs = mongoTemplate.find(query, ListingDocument.class);
-        boolean hasNext = docs.size() > safeLimit;
-        List<ListingDocument> pageDocs = hasNext ? docs.subList(0, safeLimit) : docs;
+        List<ListingDocument> docs;
+        boolean hasNext;
+        List<ListingDocument> pageDocs;
+        if (needsPreferenceOrGeoRank && offset == 0) {
+            int rankFetchLimit = Math.min(Math.max(safeLimit * 3, 50), 100);
+            query.limit(rankFetchLimit + 1);
+            List<ListingDocument> fetched = mongoTemplate.find(query, ListingDocument.class);
+            hasNext = total > safeLimit || fetched.size() > safeLimit;
+            docs = sortByPreferenceAndDistance(fetched, filter);
+            pageDocs = docs.size() > safeLimit ? docs.subList(0, safeLimit) : docs;
+        } else {
+            query.skip(offset);
+            query.limit(safeLimit + 1);
+            docs = mongoTemplate.find(query, ListingDocument.class);
+            hasNext = docs.size() > safeLimit;
+            pageDocs = hasNext ? docs.subList(0, safeLimit) : docs;
+        }
 
         List<ListingSummaryDto> items =
                 pageDocs.stream().map(listingService::toSummaryDto).toList();
@@ -277,6 +294,7 @@ public class SearchService {
                 raw.currency() != null && !raw.currency().isBlank()
                         ? raw.currency().trim().toUpperCase(Locale.ROOT)
                         : null;
+        String tenantPref = normalizeTenantPreference(raw.tenantPreference());
 
         return new SearchFilter(
                 trimToNull(raw.q()),
@@ -303,6 +321,7 @@ public class SearchService {
                 cleanList(raw.amenities()),
                 raw.brokerageType(),
                 raw.sourceType(),
+                tenantPref,
                 raw.sort() != null ? raw.sort() : SearchSort.RELEVANCE);
     }
 
@@ -320,26 +339,41 @@ public class SearchService {
                     Criteria.where("locationSnapshot.cityName")
                             .regex(Pattern.quote(f.city()), "i"));
         }
-        if (f.localities() != null && !f.localities().isEmpty()) {
+
+        boolean hasGeoCircle = f.latitude() != null && f.longitude() != null;
+        boolean hasLocalities = f.localities() != null && !f.localities().isEmpty();
+        if (hasGeoCircle && hasLocalities) {
+            double radius = f.radiusKm() != null && f.radiusKm() > 0 ? Math.min(f.radiusKm(), 100.0) : 10.0;
+            Circle circle =
+                    new Circle(
+                            new Point(f.longitude(), f.latitude()),
+                            new Distance(radius / EARTH_RADIUS_KM, Metrics.NEUTRAL));
+            Criteria geoCrit = Criteria.where("locationSnapshot.coordinates").withinSphere(circle);
             List<Criteria> locOrs =
                     f.localities().stream()
                             .map(this::buildLocalityOrSocietyCriteria)
                             .toList();
-            all.add(new Criteria().orOperator(locOrs));
-        }
-        if (f.postalCode() != null) {
-            all.add(Criteria.where("locationSnapshot.postalCode").is(f.postalCode()));
-        }
-        if (f.q() != null) {
-            all.add(buildFreeTextCriteria(f.q()));
-        }
-        if (f.latitude() != null && f.longitude() != null) {
+            all.add(new Criteria().orOperator(geoCrit, new Criteria().orOperator(locOrs)));
+        } else if (hasGeoCircle) {
             double radius = f.radiusKm() != null && f.radiusKm() > 0 ? Math.min(f.radiusKm(), 100.0) : 10.0;
             Circle circle =
                     new Circle(
                             new Point(f.longitude(), f.latitude()),
                             new Distance(radius / EARTH_RADIUS_KM, Metrics.NEUTRAL));
             all.add(Criteria.where("locationSnapshot.coordinates").withinSphere(circle));
+        } else if (hasLocalities) {
+            List<Criteria> locOrs =
+                    f.localities().stream()
+                            .map(this::buildLocalityOrSocietyCriteria)
+                            .toList();
+            all.add(new Criteria().orOperator(locOrs));
+        }
+
+        if (f.postalCode() != null) {
+            all.add(Criteria.where("locationSnapshot.postalCode").is(f.postalCode()));
+        }
+        if (f.q() != null) {
+            all.add(buildFreeTextCriteria(f.q()));
         }
         if (f.swLat() != null
                 && f.swLng() != null
@@ -388,6 +422,9 @@ public class SearchService {
         if (f.sourceType() != null) {
             all.add(Criteria.where("sourceType").is(f.sourceType()));
         }
+        if (f.tenantPreference() != null) {
+            all.add(buildTenantPreferenceCriteria(f.tenantPreference()));
+        }
 
         return new Criteria().andOperator(all);
     }
@@ -398,9 +435,137 @@ public class SearchService {
             case PRICE_DESC -> Sort.by(Sort.Order.desc("rentMinor"), Sort.Order.desc("publishedAt"));
             case RECENTLY_CONFIRMED ->
                     Sort.by(Sort.Order.desc("lastConfirmedAt"), Sort.Order.desc("publishedAt"));
-            case NEWEST, RELEVANCE ->
+            case NEWEST, RELEVANCE, NEAREST ->
                     Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("lastConfirmedAt"));
         };
+    }
+
+    private String normalizeTenantPreference(String rawPref) {
+        if (rawPref == null || rawPref.isBlank()) {
+            return null;
+        }
+        String norm = rawPref.trim().toUpperCase(Locale.ROOT);
+        if ("ANY".equals(norm)) {
+            return null;
+        }
+        return norm;
+    }
+
+    private Criteria buildTenantPreferenceCriteria(String pref) {
+        List<String> allowedPrefs =
+                switch (pref) {
+                    case "MALE" -> List.of("MALE", "ANY", "BACHELORS");
+                    case "FEMALE" -> List.of("FEMALE", "ANY");
+                    case "BACHELORS" -> List.of("BACHELORS", "MALE", "FEMALE", "ANY");
+                    case "FAMILY" -> List.of("FAMILY", "ANY");
+                    default -> List.of(pref, "ANY");
+                };
+
+        Criteria structuredMatch =
+                new Criteria()
+                        .orOperator(
+                                Criteria.where("regionalAttributes.tenantPreference").in(allowedPrefs),
+                                Criteria.where("regionalAttributes.genderPreference")
+                                        .in(
+                                                "MALE".equals(pref)
+                                                        ? List.of("MALE", "ANY", "COED")
+                                                        : "FEMALE".equals(pref)
+                                                                ? List.of("FEMALE", "ANY", "COED")
+                                                                : allowedPrefs));
+
+        List<Criteria> untaggedGuards = new ArrayList<>();
+        untaggedGuards.add(Criteria.where("regionalAttributes.tenantPreference").is(null));
+        untaggedGuards.add(Criteria.where("regionalAttributes.genderPreference").is(null));
+        if ("MALE".equals(pref)) {
+            String femaleOnlyRegex =
+                    "\\b(?:female|girls?|ladies|women)\\s+(?:only|flatmate|roommate|replacement|occupancy|preferred|required|pg)\\b"
+                            + "|\\b(?:only|for|need|looking\\s+for)\\s+(?:a\\s+)?(?:female|girls?|ladies|women)\\b";
+            untaggedGuards.add(Criteria.where("title").not().regex(femaleOnlyRegex, "i"));
+            untaggedGuards.add(Criteria.where("description").not().regex(femaleOnlyRegex, "i"));
+        } else if ("FEMALE".equals(pref)) {
+            String maleOnlyRegex =
+                    "\\b(?:male|boys?|men)\\s+(?:only|flatmate|roommate|replacement|occupancy|preferred|required)\\b"
+                            + "|\\b(?:only|for|need|looking\\s+for)\\s+(?:a\\s+)?(?:male|boys?)\\b";
+            untaggedGuards.add(Criteria.where("title").not().regex(maleOnlyRegex, "i"));
+            untaggedGuards.add(Criteria.where("description").not().regex(maleOnlyRegex, "i"));
+        }
+        Criteria untaggedFallback = new Criteria().andOperator(untaggedGuards);
+        return new Criteria().orOperator(structuredMatch, untaggedFallback);
+    }
+
+    private List<ListingDocument> sortByPreferenceAndDistance(
+            List<ListingDocument> docs, SearchFilter filter) {
+        if (docs.size() <= 1) {
+            return docs;
+        }
+        String wantedPref = filter.tenantPreference();
+        boolean hasGeo = filter.latitude() != null && filter.longitude() != null;
+        return docs.stream()
+                .sorted(
+                        (a, b) -> {
+                            if (wantedPref != null) {
+                                int pa = preferenceMatchRank(a, wantedPref);
+                                int pb = preferenceMatchRank(b, wantedPref);
+                                if (pa != pb) {
+                                    return Integer.compare(pa, pb);
+                                }
+                            }
+                            if (hasGeo) {
+                                double da = distanceKm(a, filter.latitude(), filter.longitude());
+                                double db = distanceKm(b, filter.latitude(), filter.longitude());
+                                int cmp = Double.compare(da, db);
+                                if (cmp != 0) {
+                                    return cmp;
+                                }
+                            }
+                            Instant ia = a.getPublishedAt() != null ? a.getPublishedAt() : Instant.EPOCH;
+                            Instant ib = b.getPublishedAt() != null ? b.getPublishedAt() : Instant.EPOCH;
+                            return ib.compareTo(ia);
+                        })
+                .toList();
+    }
+
+    private int preferenceMatchRank(ListingDocument doc, String wantedPref) {
+        Map<String, Object> reg = doc.getRegionalAttributes();
+        if (reg != null) {
+            Object tp = reg.get("tenantPreference");
+            Object gp = reg.get("genderPreference");
+            if (wantedPref.equalsIgnoreCase(String.valueOf(tp))
+                    || wantedPref.equalsIgnoreCase(String.valueOf(gp))) {
+                return 0;
+            }
+        }
+        String text =
+                ((doc.getTitle() != null ? doc.getTitle() : "")
+                                + " "
+                                + (doc.getDescription() != null ? doc.getDescription() : ""))
+                        .toLowerCase(Locale.ROOT);
+        if (("MALE".equals(wantedPref) && text.matches(".*\\b(male|boys?)\\b.*"))
+                || ("FEMALE".equals(wantedPref) && text.matches(".*\\b(female|girls?)\\b.*"))
+                || ("BACHELORS".equals(wantedPref) && text.contains("bachelor"))
+                || ("FAMILY".equals(wantedPref) && text.contains("family"))) {
+            return 1;
+        }
+        return 2;
+    }
+
+    private double distanceKm(ListingDocument doc, double targetLat, double targetLng) {
+        if (doc.getLocationSnapshot() == null || doc.getLocationSnapshot().coordinates() == null) {
+            return Double.MAX_VALUE;
+        }
+        double lat = doc.getLocationSnapshot().coordinates().getY();
+        double lng = doc.getLocationSnapshot().coordinates().getX();
+        double dLat = Math.toRadians(lat - targetLat);
+        double dLng = Math.toRadians(lng - targetLng);
+        double sinLat = Math.sin(dLat / 2);
+        double sinLng = Math.sin(dLng / 2);
+        double a =
+                sinLat * sinLat
+                        + Math.cos(Math.toRadians(targetLat))
+                                * Math.cos(Math.toRadians(lat))
+                                * sinLng
+                                * sinLng;
+        return 2 * EARTH_RADIUS_KM * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
     private List<FacetBucket> extractBuckets(List<Document> docs) {
@@ -499,9 +664,11 @@ public class SearchService {
         List<Criteria> ors = new ArrayList<>();
         ors.add(Criteria.where("locationSnapshot.localityName").regex(quoted, "i"));
         ors.add(Criteria.where("locationSnapshot.publicAddress").regex(quoted, "i"));
+        ors.add(Criteria.where("locationSnapshot.postalCode").regex(quoted, "i"));
         ors.add(Criteria.where("buildingName").regex(quoted, "i"));
         ors.add(Criteria.where("title").regex(quoted, "i"));
         ors.add(Criteria.where("description").regex(quoted, "i"));
+        ors.add(Criteria.where("regionalAttributes.customAttributes.value").regex(quoted, "i"));
         if (includeCity) {
             ors.add(Criteria.where("locationSnapshot.cityName").regex(quoted, "i"));
         }

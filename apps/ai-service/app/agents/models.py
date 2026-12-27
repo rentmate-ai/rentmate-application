@@ -22,6 +22,7 @@ SortType = Literal[
     "PRICE_ASC",
     "PRICE_DESC",
     "RECENTLY_CONFIRMED",
+    "NEAREST",
 ]
 
 
@@ -42,6 +43,7 @@ class SearchFilters(BaseModel):
     occupancy: list[OccupancyType] = Field(default_factory=list)
     amenities: list[str] = Field(default_factory=list)
     brokerageType: Optional[BrokerageType] = None
+    tenantPreference: Optional[TenantPreferenceType] = None
     availableFrom: Optional[str] = None
     sort: SortType = "RELEVANCE"
 

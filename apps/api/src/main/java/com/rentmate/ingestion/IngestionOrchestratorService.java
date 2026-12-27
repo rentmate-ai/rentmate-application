@@ -17,6 +17,8 @@ import com.rentmate.listing.ListingEnums.ModerationStatus;
 import com.rentmate.listing.ListingEnums.SourceType;
 import com.rentmate.listing.ListingRepository;
 import com.rentmate.listing.ListingService;
+import com.rentmate.location.LocationDtos.LocationSuggestionDto;
+import com.rentmate.location.LocationSearchService;
 import com.rentmate.notification.OutboxService;
 import com.rentmate.property.PropertyDocument;
 import com.rentmate.property.PropertyRepository;
@@ -54,10 +56,16 @@ public class IngestionOrchestratorService {
     private final Map<String, ListingSourceConnector> connectorsByType;
     private final boolean schedulerEnabled;
     private OutboxService outboxService;
+    private LocationSearchService locationSearchService;
 
     @Autowired(required = false)
     public void setOutboxService(OutboxService outboxService) {
         this.outboxService = outboxService;
+    }
+
+    @Autowired(required = false)
+    public void setLocationSearchService(LocationSearchService locationSearchService) {
+        this.locationSearchService = locationSearchService;
     }
 
     public IngestionOrchestratorService(
@@ -326,7 +334,8 @@ public class IngestionOrchestratorService {
         GeoJsonPoint point =
                 norm.latitude() != null && norm.longitude() != null
                         ? new GeoJsonPoint(norm.longitude(), norm.latitude())
-                        : null;
+                        : resolveCoordinatesForIngestion(
+                                norm.countryCode(), norm.cityName(), norm.localityName());
 
         PropertyDocument prop = new PropertyDocument();
         prop.setId(UUID.randomUUID().toString());
@@ -459,6 +468,31 @@ public class IngestionOrchestratorService {
         }
 
         return RecordProcessOutcome.CREATED;
+    }
+
+    private GeoJsonPoint resolveCoordinatesForIngestion(
+            String countryCode, String cityName, String localityName) {
+        if (locationSearchService == null || cityName == null || cityName.isBlank()) {
+            return null;
+        }
+        String cc = countryCode != null && !countryCode.isBlank() ? countryCode : "IN";
+        List<String> queries =
+                localityName != null && !localityName.isBlank()
+                        ? List.of(localityName.trim() + ", " + cityName.trim(), cityName.trim())
+                        : List.of(cityName.trim());
+        for (String q : queries) {
+            try {
+                List<LocationSuggestionDto> suggestions = locationSearchService.suggest(q, cc, 1);
+                if (!suggestions.isEmpty()
+                        && suggestions.get(0).latitude() != null
+                        && suggestions.get(0).longitude() != null) {
+                    return new GeoJsonPoint(
+                            suggestions.get(0).longitude(), suggestions.get(0).latitude());
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
     }
 
     private SourceConnectionDocument createDefaultConnection(String providerId) {

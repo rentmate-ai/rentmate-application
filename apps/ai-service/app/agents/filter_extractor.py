@@ -165,6 +165,42 @@ KNOWN_LANDMARKS: dict[str, tuple[str, str, str, list[str], float, float, float]]
         78.3398,
         5.0,
     ),
+    "amazon hyderabad": (
+        "Amazon Hyderabad Campus, Financial District, Hyderabad",
+        "Hyderabad",
+        "Financial District",
+        ["Financial District", "Nanakramguda", "Gachibowli"],
+        17.4192,
+        78.3425,
+        8.0,
+    ),
+    "amazon campus": (
+        "Amazon Hyderabad Campus, Financial District, Hyderabad",
+        "Hyderabad",
+        "Financial District",
+        ["Financial District", "Nanakramguda", "Gachibowli"],
+        17.4192,
+        78.3425,
+        8.0,
+    ),
+    "amazon office": (
+        "Amazon Hyderabad Campus, Financial District, Hyderabad",
+        "Hyderabad",
+        "Financial District",
+        ["Financial District", "Nanakramguda", "Gachibowli"],
+        17.4192,
+        78.3425,
+        8.0,
+    ),
+    "microsoft hyderabad": (
+        "Microsoft Campus, Gachibowli / Financial District, Hyderabad",
+        "Hyderabad",
+        "Gachibowli",
+        ["Gachibowli", "Financial District", "Nanakramguda"],
+        17.4312,
+        78.3426,
+        8.0,
+    ),
     "wipro circle": (
         "Wipro Circle, Financial District, Hyderabad",
         "Hyderabad",
@@ -172,7 +208,7 @@ KNOWN_LANDMARKS: dict[str, tuple[str, str, str, list[str], float, float, float]]
         ["Financial District", "Nanakramguda", "Gachibowli"],
         17.4235,
         78.3422,
-        5.0,
+        8.0,
     ),
     "dlf cyberhub": (
         "DLF CyberHub, Gurugram",
@@ -426,6 +462,16 @@ def extract_filters_deterministic(
         brokerage = "NO_BROKERAGE"
     delta.brokerageType = brokerage
 
+    # Tenant / gender preference ("male occupancy", "male flatmate", "female only", etc.)
+    if re.search(r"\b(?:female|girls?|ladies|women)\b", lower):
+        delta.tenantPreference = "FEMALE"
+    elif re.search(r"\b(?:male|boys?|gents|men)\b", lower):
+        delta.tenantPreference = "MALE"
+    elif re.search(r"\bbachelors?\b", lower):
+        delta.tenantPreference = "BACHELORS"
+    elif re.search(r"\bfamil(?:y|ies)\b", lower):
+        delta.tenantPreference = "FAMILY"
+
     # Amenities
     amenities: list[str] = []
     for pattern, code in AMENITY_PATTERNS:
@@ -493,6 +539,8 @@ def merge_filters(
         merged.amenities = combined
     if delta.brokerageType:
         merged.brokerageType = delta.brokerageType
+    if delta.tenantPreference:
+        merged.tenantPreference = delta.tenantPreference
     if delta.availableFrom:
         merged.availableFrom = delta.availableFrom
     if delta.sort != "RELEVANCE":
@@ -577,6 +625,8 @@ def build_alert_summary_tags(filters: SearchFilters) -> list[str]:
         tags.append(f"{filters.occupancy[0].title()} Occupancy")
     if filters.brokerageType == "NO_BROKERAGE":
         tags.append("Zero Brokerage")
+    if filters.tenantPreference and filters.tenantPreference != "ANY":
+        tags.append(f"For {filters.tenantPreference.title()}")
     if filters.availableFrom:
         tags.append(f"From {filters.availableFrom}")
     if filters.amenities:

@@ -288,6 +288,23 @@ class AiSearchOrchestrator:
             modelUsed=rep_model,
         )
 
+    @staticmethod
+    def _merge_results(
+        existing: list[dict[str, Any]], incoming: list[dict[str, Any]], limit: int = 10
+    ) -> list[dict[str, Any]]:
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in [*existing, *incoming]:
+            item_id = str(item.get("id") or "")
+            if item_id and item_id in seen:
+                continue
+            if item_id:
+                seen.add(item_id)
+            merged.append(item)
+            if len(merged) >= limit:
+                break
+        return merged
+
     async def _search_with_nearby_fallback(
         self,
         filters: SearchFilters,
@@ -295,29 +312,68 @@ class AiSearchOrchestrator:
         user_message: str,
     ) -> tuple[dict[str, Any], Optional[str]]:
         """
-        Runs exact search first, then progressively relaxes category and expands
-        to geo-radius / same-city nearby search if exact society/locality filters return 0.
+        Runs exact/hybrid search first, then progressively widens radius, merges nearby
+        localities, and includes related room/flatmate categories when matches are scarce.
         """
-        primary = await self.tools.search_listings(filters, limit=10)
-        if primary.get("items"):
-            return primary, None
+        wants_nearby = bool(re.search(r"\b(near|nearby|around)\b", user_message, re.I))
+        loc_label = (
+            ", ".join(filters.localities)
+            or filters.q
+            or location_query
+            or filters.city
+            or "your area"
+        )
 
-        loc_label = ", ".join(filters.localities) or filters.q or location_query or filters.city or "your area"
+        primary = await self.tools.search_listings(filters, limit=10)
+        primary_items = list(primary.get("items") or [])
+        if primary_items:
+            if not wants_nearby and len(primary_items) >= 3:
+                return primary, None
+            # For explicit "near <landmark>" queries or sparse (<4) primary results, widen & enrich
+            combined = list(primary_items)
+            used_radius = int(filters.radiusKm or 8)
+            if (
+                filters.latitude is not None
+                and filters.longitude is not None
+                and len(combined) < 5
+                and (filters.radiusKm or 0) < 12.0
+            ):
+                wider = filters.model_copy(deep=True)
+                wider.radiusKm = 12.0
+                wider_res = await self.tools.search_listings(wider, limit=10)
+                combined = self._merge_results(combined, list(wider_res.get("items") or []), 10)
+                used_radius = 12
+            if filters.listingTypes == ["REPLACEMENT"] and len(combined) < 4:
+                rel = filters.model_copy(deep=True)
+                rel.listingTypes = ["REPLACEMENT", "ROOMMATE_WANTED", "PRIVATE_ROOM"]
+                if rel.latitude is not None and rel.longitude is not None:
+                    rel.radiusKm = max(rel.radiusKm or 0.0, 10.0)
+                rel_res = await self.tools.search_listings(rel, limit=10)
+                combined = self._merge_results(combined, list(rel_res.get("items") or []), 10)
+            note = (
+                f"Showing active matches within {used_radius} km near {loc_label}."
+                if wants_nearby
+                else None
+            )
+            return {"items": combined, "totalMatching": len(combined)}, note
 
         # Stage 2: Same society/locality, relax listingTypes (e.g., "flat" vs room/replacement inside same society)
         if filters.listingTypes and (filters.localities or filters.q):
             relaxed_type = filters.model_copy(deep=True)
-            relaxed_type.listingTypes = []
+            relaxed_type.listingTypes = (
+                ["REPLACEMENT", "ROOMMATE_WANTED", "PRIVATE_ROOM"]
+                if "REPLACEMENT" in filters.listingTypes
+                else []
+            )
             res = await self.tools.search_listings(relaxed_type, limit=10)
             if res.get("items"):
                 return (
                     res,
-                    f"No exact {', '.join(t.replace('_', ' ').lower() for t in filters.listingTypes)} matched at {loc_label}; showing other active options in {loc_label}.",
+                    f"Showing active options in {loc_label} matching your preferences.",
                 )
 
-        # Stage 3: True geo-radius nearby search (5 km -> 10 km -> 25 km), including landmark resolution
+        # Stage 3: True geo-radius nearby search (5/8 km -> 10 km -> 25 km), including landmark resolution
         has_sub_location = bool(filters.localities or filters.q or location_query)
-        wants_nearby = bool(re.search(r"\b(near|nearby|around)\b", user_message, re.I))
         if has_sub_location or wants_nearby or (filters.latitude is not None and filters.longitude is not None):
             clean_parts: list[str] = []
             for p in [*(filters.localities or []), filters.q or location_query or ""]:
@@ -368,6 +424,8 @@ class AiSearchOrchestrator:
 
             if lat is not None and lng is not None:
                 radii = (5.0, 10.0, 25.0) if wants_nearby else (10.0, 25.0)
+                collected: list[dict[str, Any]] = []
+                last_radius: Optional[float] = None
                 for radius in radii:
                     geo_filter = filters.model_copy(deep=True)
                     geo_filter.localities = []
@@ -377,19 +435,49 @@ class AiSearchOrchestrator:
                     geo_filter.radiusKm = radius
                     res = await self.tools.search_listings(geo_filter, limit=10)
                     if res.get("items"):
-                        return (
-                            res,
-                            f"No exact listings matched inside {loc_label}; showing active listings within {int(radius)} km nearby.",
-                        )
-                    if geo_filter.listingTypes:
+                        collected = self._merge_results(collected, list(res["items"]), 10)
+                        last_radius = radius
+                        if len(collected) >= 4 or not wants_nearby:
+                            break
+                    if geo_filter.listingTypes and len(collected) < 4:
                         geo_any_type = geo_filter.model_copy(deep=True)
-                        geo_any_type.listingTypes = []
+                        geo_any_type.listingTypes = (
+                            ["REPLACEMENT", "ROOMMATE_WANTED", "PRIVATE_ROOM"]
+                            if "REPLACEMENT" in geo_filter.listingTypes
+                            else []
+                        )
                         res_any = await self.tools.search_listings(geo_any_type, limit=10)
                         if res_any.get("items"):
-                            return (
-                                res_any,
-                                f"No exact listings matched inside {loc_label}; showing active options within {int(radius)} km nearby.",
+                            collected = self._merge_results(
+                                collected, list(res_any["items"]), 10
                             )
+                            last_radius = radius
+                            if len(collected) >= 4:
+                                break
+
+                # Also merge listings in nearbyLocalities (e.g., Financial District / Nanakramguda) if < 4
+                if resolved_landmark and resolved_landmark.nearbyLocalities and len(collected) < 4:
+                    area_filter = filters.model_copy(deep=True)
+                    area_filter.city = resolved_landmark.city or area_filter.city
+                    area_filter.localities = resolved_landmark.nearbyLocalities
+                    area_filter.q = None
+                    area_filter.latitude = None
+                    area_filter.longitude = None
+                    area_filter.radiusKm = None
+                    area_res = await self.tools.search_listings(area_filter, limit=10)
+                    if area_res.get("items"):
+                        collected = self._merge_results(
+                            collected, list(area_res["items"]), 10
+                        )
+
+                if collected:
+                    r_text = int(last_radius) if last_radius is not None else 10
+                    msg = (
+                        f"Showing active listings within {r_text} km near {loc_label}."
+                        if wants_nearby
+                        else f"No exact listings matched inside {loc_label}; showing active listings within {r_text} km nearby."
+                    )
+                    return {"items": collected, "totalMatching": len(collected)}, msg
 
             # Fallback to nearby localities resolved for the landmark when listings lack coordinates
             if resolved_landmark and resolved_landmark.nearbyLocalities:
@@ -419,7 +507,7 @@ class AiSearchOrchestrator:
             if res.get("items"):
                 return (
                     res,
-                    f"No exact listings matched at {loc_label}; showing active options across {filters.city}.",
+                    f"Showing active options across {filters.city} near {loc_label}.",
                 )
             if city_filter.listingTypes:
                 city_any_type = city_filter.model_copy(deep=True)
@@ -428,7 +516,7 @@ class AiSearchOrchestrator:
                 if res_any.get("items"):
                     return (
                         res_any,
-                        f"No exact listings matched at {loc_label}; showing nearby active options across {filters.city}.",
+                        f"Showing nearby active options across {filters.city}.",
                     )
 
         return primary, None

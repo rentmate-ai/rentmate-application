@@ -112,6 +112,10 @@ export default function HomePage() {
           effective = {
             ...effective,
             city: place.city ?? effective.city,
+            localities:
+              !effective.localities && place.nearbyLocalities.length > 0
+                ? place.nearbyLocalities.join(", ")
+                : effective.localities,
             latitude: place.latitude,
             longitude: place.longitude,
             radiusKm: rad,
@@ -173,6 +177,7 @@ export default function HomePage() {
         ...(filters.maxRentMajor ? { maxRentMajor: filters.maxRentMajor } : {}),
         ...(filters.furnishing ? { furnishing: filters.furnishing } : {}),
         ...(filters.brokerage ? { brokerage: filters.brokerage } : {}),
+        ...(filters.tenantPreference ? { tenantPreference: filters.tenantPreference } : {}),
       });
       setFilters(parsed.filters);
       setAiSummaryTags(parsed.summaryTags);

@@ -80,6 +80,19 @@ class LLMService:
             delta = SearchFilters.model_validate(
                 {k: v for k, v in parsed.items() if k in SearchFilters.model_fields and v is not None}
             )
+            if not delta.tenantPreference and deterministic.filters.tenantPreference:
+                delta.tenantPreference = deterministic.filters.tenantPreference
+            if (
+                delta.latitude is None
+                and delta.longitude is None
+                and deterministic.filters.latitude is not None
+                and deterministic.filters.longitude is not None
+            ):
+                delta.latitude = deterministic.filters.latitude
+                delta.longitude = deterministic.filters.longitude
+                delta.radiusKm = deterministic.filters.radiusKm
+                if not delta.localities:
+                    delta.localities = list(deterministic.filters.localities)
             merged = merge_filters(None if reset else previous, delta)
             clarification = parsed.get("clarificationQuestion") or determine_clarification(
                 merged, deterministic.locationQuery

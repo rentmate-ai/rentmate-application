@@ -188,3 +188,57 @@ async def test_society_search_strips_noise_and_falls_back_to_nearby_geo_radius()
     assert "nearby" in res.message.lower()
     assert "(/listings/golf-1)" in res.message
     assert any(c.radiusKm == 10.0 and c.latitude == 17.419 for c in tools.search_calls)
+
+
+class WideningReplacementTools(FakeBackendTools):
+    async def search_listings(
+        self,
+        filters: SearchFilters,
+        limit: int = 10,
+        cursor: Optional[str] = None,
+    ) -> dict[str, Any]:
+        self.search_calls.append(filters)
+        if filters.tenantPreference != "MALE":
+            return {"items": [], "totalMatching": 0}
+        items = [
+            {
+                "id": "fd-rep-1",
+                "title": "Male replacement in Prestige High Fields, Financial District",
+                "listingType": "REPLACEMENT",
+                "rentMinor": 2166600,
+                "currency": "INR",
+                "billingPeriod": "MONTHLY",
+                "cityName": "Hyderabad",
+                "localityName": "Financial District",
+            }
+        ]
+        if (filters.radiusKm or 0) >= 10.0 or "ROOMMATE_WANTED" in filters.listingTypes:
+            items.append(
+                {
+                    "id": "fd-mate-2",
+                    "title": "Male flatmate wanted in Nanakramguda near Amazon",
+                    "listingType": "ROOMMATE_WANTED",
+                    "rentMinor": 1850000,
+                    "currency": "INR",
+                    "billingPeriod": "MONTHLY",
+                    "cityName": "Hyderabad",
+                    "localityName": "Nanakramguda",
+                }
+            )
+        return {"items": items, "totalMatching": len(items)}
+
+
+@pytest.mark.anyio
+async def test_amazon_hyderabad_male_replacement_widens_sparse_nearby_results():
+    tools = WideningReplacementTools([])
+    orchestrator = AiSearchOrchestrator(llm=_offline_llm(), tools=tools)
+
+    res = await orchestrator.handle_preview(
+        "find replacement male occupancy flat near amazon hyderabad office"
+    )
+    assert res.appliedFilters.city == "Hyderabad"
+    assert res.appliedFilters.tenantPreference == "MALE"
+    ids = [item["id"] for item in res.listings]
+    assert "fd-rep-1" in ids
+    assert "fd-mate-2" in ids
+    assert "inside" not in res.message.lower()

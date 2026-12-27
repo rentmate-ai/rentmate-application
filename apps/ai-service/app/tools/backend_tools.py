@@ -65,6 +65,8 @@ class BackendToolsClient:
             params.append(("amenities", am))
         if filters.brokerageType:
             params.append(("brokerageType", filters.brokerageType))
+        if filters.tenantPreference:
+            params.append(("tenantPreference", filters.tenantPreference))
         if filters.availableFrom:
             params.append(("availableFrom", filters.availableFrom))
         if cursor:

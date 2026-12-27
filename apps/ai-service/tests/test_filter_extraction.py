@@ -66,3 +66,17 @@ def test_landmark_and_nearby_resolution_for_amb_mall():
     assert any(loc in data["nearbyLocalities"] for loc in ("Kondapur", "Gachibowli", "HITEC City"))
     assert data["latitude"] is not None
     assert data["longitude"] is not None
+
+
+def test_amazon_hyderabad_male_replacement_extraction():
+    res = extract_filters_deterministic(
+        "find replacement male occupancy flat near amazon hyderabad office"
+    )
+    assert res.filters.city == "Hyderabad"
+    assert res.filters.listingTypes == ["REPLACEMENT"]
+    assert res.filters.tenantPreference == "MALE"
+    assert "Financial District" in res.filters.localities
+    assert "Nanakramguda" in res.filters.localities
+    assert res.filters.latitude is not None
+    assert res.filters.longitude is not None
+    assert res.filters.radiusKm == 8.0

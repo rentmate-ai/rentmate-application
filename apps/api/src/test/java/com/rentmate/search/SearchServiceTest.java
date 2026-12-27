@@ -169,4 +169,112 @@ class SearchServiceTest {
         assertThat(criteriaText).contains("locationSnapshot.publicAddress");
         assertThat(criteriaText).doesNotContain("socienty");
     }
+
+    @Test
+    void supportsHybridGeoPlusLocalityAndMaleTenantPreferenceFiltering() {
+        SearchFilter landmarkMaleFilter =
+                new SearchFilter(
+                        null,
+                        "IN",
+                        "Hyderabad",
+                        List.of("Financial District", "Nanakramguda"),
+                        null,
+                        17.4192,
+                        78.3425,
+                        8.0,
+                        null,
+                        null,
+                        null,
+                        null,
+                        List.of(ListingType.REPLACEMENT),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        "MALE",
+                        SearchSort.NEAREST);
+
+        Document criteriaDoc = searchService.buildHardCriteria(landmarkMaleFilter).getCriteriaObject();
+        String text = criteriaDoc.toString();
+        assertThat(text).contains("$geoWithin").contains("Financial");
+        assertThat(text).contains("Nanakramguda");
+        assertThat(text).contains("regionalAttributes.tenantPreference");
+        assertThat(text).contains("MALE");
+    }
+
+    @Test
+    void ranksExplicitMaleMatchesAndCloserCoordinatesFirst() {
+        ListingDocument genericFar = new ListingDocument();
+        genericFar.setId("far-any");
+        genericFar.setStatus(ListingStatus.ACTIVE);
+        genericFar.setTitle("Room in Gachibowli");
+        genericFar.setLocationSnapshot(
+                new ListingDocument.LocationSnapshot(
+                        "IN",
+                        "Telangana",
+                        "Hyderabad",
+                        "Gachibowli",
+                        null,
+                        new org.springframework.data.mongodb.core.geo.GeoJsonPoint(78.360, 17.445)));
+
+        ListingDocument maleClose = new ListingDocument();
+        maleClose.setId("close-male");
+        maleClose.setStatus(ListingStatus.ACTIVE);
+        maleClose.setTitle("Male flatmate replacement near Amazon");
+        maleClose.setRegionalAttributes(java.util.Map.of("tenantPreference", "MALE"));
+        maleClose.setLocationSnapshot(
+                new ListingDocument.LocationSnapshot(
+                        "IN",
+                        "Telangana",
+                        "Hyderabad",
+                        "Financial District",
+                        null,
+                        new org.springframework.data.mongodb.core.geo.GeoJsonPoint(78.341, 17.418)));
+
+        when(mongoTemplate.count(any(Query.class), eq(ListingDocument.class))).thenReturn(2L);
+        when(mongoTemplate.find(any(Query.class), eq(ListingDocument.class)))
+                .thenReturn(List.of(genericFar, maleClose));
+        when(listingService.toSummaryDto(any()))
+                .thenAnswer(
+                        inv -> {
+                            ListingDocument d = inv.getArgument(0);
+                            return new ListingSummaryDto(
+                                    d.getId(),
+                                    ListingType.REPLACEMENT,
+                                    d.getTitle(),
+                                    ListingStatus.ACTIVE,
+                                    SourceType.USER_POSTED,
+                                    1800000L,
+                                    "INR",
+                                    BillingPeriod.MONTHLY,
+                                    "IN",
+                                    "Hyderabad",
+                                    "Financial District",
+                                    null,
+                                    null,
+                                    null,
+                                    null,
+                                    Instant.now(),
+                                    Instant.now(),
+                                    null,
+                                    Instant.now());
+                        });
+
+        SearchFilter filter =
+                new SearchFilter(
+                        null, "IN", "Hyderabad", List.of("Financial District"), null, 17.4192,
+                        78.3425, 8.0, null, null, null, null, List.of(ListingType.REPLACEMENT),
+                        null, null, null, null, null, null, null, null, null, null, null, "MALE",
+                        SearchSort.NEAREST);
+
+        SearchService.SearchPageResult result = searchService.searchListings(filter, null, 10);
+        assertThat(result.results().items()).extracting(ListingSummaryDto::id).containsExactly("close-male", "far-any");
+    }
 }
