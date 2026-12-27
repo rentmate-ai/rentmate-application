@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import LoginPage from "./page";
 
 const pushMock = vi.fn();
@@ -79,6 +79,9 @@ describe("LoginPage Google Sign-In", () => {
 
     await waitFor(() => {
       expect(capturedCallback).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: /Popup blocked\? Continue with Google in this tab/i })
+      ).toBeDefined();
     });
 
     capturedCallback!({ credential: "google-id-token-xyz" });

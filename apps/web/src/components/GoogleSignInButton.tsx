@@ -12,6 +12,7 @@ interface GoogleCredentialResponse {
 interface GoogleIdApi {
   initialize: (cfg: {
     client_id: string;
+    ux_mode?: "popup" | "redirect";
     callback: (res: GoogleCredentialResponse) => void;
   }) => void;
   renderButton: (
@@ -19,7 +20,7 @@ interface GoogleIdApi {
     options: {
       theme?: string;
       size?: string;
-      width?: number | string;
+      width?: number;
       text?: string;
       shape?: string;
     }
@@ -36,6 +37,9 @@ declare global {
   }
 }
 
+export const GOOGLE_NONCE_KEY = "rentmate_google_nonce";
+export const GOOGLE_ROLES_KEY = "rentmate_google_roles";
+
 export function GoogleSignInButton({
   roles,
   onError,
@@ -47,6 +51,13 @@ export function GoogleSignInButton({
 }) {
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rolesRef = useRef<UserRole[] | undefined>(roles);
+  const onErrorRef = useRef(onError);
+  const busyRef = useRef(false);
+
+  rolesRef.current = roles;
+  onErrorRef.current = onError;
+
   const [clientId, setClientId] = useState<string | null>(
     process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || null
   );
@@ -82,16 +93,18 @@ export function GoogleSignInButton({
     let cancelled = false;
 
     const handleCredential = async (res: GoogleCredentialResponse) => {
-      if (!res?.credential || busy) return;
+      if (!res?.credential || busyRef.current) return;
+      busyRef.current = true;
       setBusy(true);
       try {
+        const selectedRoles = rolesRef.current;
         const session = await apiRequest<AuthTokenResponse>("/api/v1/auth/google", {
           method: "POST",
           auth: false,
           body: JSON.stringify({
             idToken: res.credential,
             deviceLabel: "web-google",
-            ...(roles && roles.length > 0 ? { roles } : {}),
+            ...(selectedRoles && selectedRoles.length > 0 ? { roles: selectedRoles } : {}),
           }),
         });
         saveAuthSession(session);
@@ -105,8 +118,9 @@ export function GoogleSignInButton({
         }
       } catch (err) {
         const msg = err instanceof ApiClientError ? err.message : "Google Sign-In failed.";
-        onError?.(msg);
+        onErrorRef.current?.(msg);
       } finally {
+        busyRef.current = false;
         if (!cancelled) setBusy(false);
       }
     };
@@ -115,14 +129,16 @@ export function GoogleSignInButton({
       const api = window.google?.accounts?.id;
       if (!api || !containerRef.current || cancelled) return false;
       containerRef.current.innerHTML = "";
+      const boxWidth = Math.min(Math.max(containerRef.current.offsetWidth || 340, 220), 400);
       api.initialize({
         client_id: clientId,
+        ux_mode: "popup",
         callback: (resp) => void handleCredential(resp),
       });
       api.renderButton(containerRef.current, {
         theme: "outline",
         size: "large",
-        width: "100%",
+        width: boxWidth,
         text: buttonText,
         shape: "pill",
       });
@@ -161,7 +177,35 @@ export function GoogleSignInButton({
     return () => {
       cancelled = true;
     };
-  }, [clientId, buttonText, onError, roles, router, busy]);
+  }, [clientId, buttonText, router]);
+
+  function startSameTabRedirect() {
+    if (!clientId || typeof window === "undefined") return;
+    const nonce =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    try {
+      window.sessionStorage.setItem(GOOGLE_NONCE_KEY, nonce);
+      if (rolesRef.current && rolesRef.current.length > 0) {
+        window.sessionStorage.setItem(GOOGLE_ROLES_KEY, JSON.stringify(rolesRef.current));
+      } else {
+        window.sessionStorage.removeItem(GOOGLE_ROLES_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const redirectUri = `${window.location.origin}/auth/google/callback`;
+    const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    authUrl.searchParams.set("client_id", clientId);
+    authUrl.searchParams.set("redirect_uri", redirectUri);
+    authUrl.searchParams.set("response_type", "id_token");
+    authUrl.searchParams.set("scope", "openid email profile");
+    authUrl.searchParams.set("nonce", nonce);
+    authUrl.searchParams.set("prompt", "select_account");
+    window.location.assign(authUrl.toString());
+  }
 
   if (!loadedConfig) {
     return null;
@@ -176,7 +220,7 @@ export function GoogleSignInButton({
   }
 
   return (
-    <div className="mt-4 space-y-3">
+    <div className="mt-4 space-y-2.5">
       <div className="relative flex items-center justify-center">
         <span className="w-full border-t border-slate-200" />
         <span className="bg-white px-2.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
@@ -185,6 +229,16 @@ export function GoogleSignInButton({
         <span className="w-full border-t border-slate-200" />
       </div>
       <div ref={containerRef} className="flex min-h-[42px] items-center justify-center" />
+      <div className="text-center">
+        <button
+          type="button"
+          onClick={startSameTabRedirect}
+          disabled={busy}
+          className="text-[11px] font-medium text-indigo-600 hover:underline disabled:opacity-50"
+        >
+          Popup blocked? Continue with Google in this tab →
+        </button>
+      </div>
       {busy && (
         <p className="text-center text-xs font-medium text-indigo-600">
           Signing in with Google...
