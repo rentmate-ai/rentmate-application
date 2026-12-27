@@ -1,7 +1,13 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 
 router = APIRouter(tags=["health"])
+
+
+@router.head("/health")
+@router.head("/api/v1/ai/health")
+def health_head() -> Response:
+    return Response(status_code=200)
 
 
 @router.get("/health")

@@ -92,6 +92,8 @@ public class SecurityConfig {
                         auth ->
                                 auth.requestMatchers(HttpMethod.GET, "/api/v1/health", "/actuator/health")
                                         .permitAll()
+                                        .requestMatchers(HttpMethod.HEAD, "/api/v1/health", "/actuator/health")
+                                        .permitAll()
                                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
                                         .permitAll()
                                         .requestMatchers(
