@@ -484,8 +484,8 @@ def _build_description(
         nice_amenities = ", ".join(a.replace("_", " ").lower() for a in amenities[:6])
         parts.append(f"Includes {nice_amenities}.")
     elif prompt.strip():
-        parts.append(prompt.strip().rstrip(".") + ".")
-    return " ".join(parts)
+        parts.append(prompt.strip()[:2500].rstrip(".") + ".")
+    return " ".join(parts)[:4800]
 
 
 def compute_missing_fields(draft: ListingDraftSuggestion) -> list[str]:

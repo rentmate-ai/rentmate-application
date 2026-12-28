@@ -5,10 +5,13 @@ import com.rentmate.common.api.ApiResponse;
 import com.rentmate.common.api.RequestIdFilter;
 import com.rentmate.common.exception.ForbiddenException;
 import com.rentmate.common.exception.ResourceNotFoundException;
+import com.rentmate.inquiry.ListingChatMessageDocument;
+import com.rentmate.inquiry.ListingChatMessageRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -25,8 +28,25 @@ public class NotificationController {
     public record UpdateNotificationPrefsRequest(
             boolean inAppEnabled, boolean emailEnabled, boolean smsEnabled) {}
 
+    public record LiveNotificationsResponse(
+            long unreadNotifications,
+            long unreadChats,
+            List<NotificationDocument> recentUnread) {}
+
     private final NotificationRepository notificationRepository;
     private final NotificationPreferenceRepository preferenceRepository;
+    private UserPresenceService userPresenceService;
+    private ListingChatMessageRepository chatMessageRepository;
+
+    @Autowired(required = false)
+    public void setUserPresenceService(UserPresenceService userPresenceService) {
+        this.userPresenceService = userPresenceService;
+    }
+
+    @Autowired(required = false)
+    public void setChatMessageRepository(ListingChatMessageRepository chatMessageRepository) {
+        this.chatMessageRepository = chatMessageRepository;
+    }
 
     public NotificationController(
             NotificationRepository notificationRepository,
@@ -38,8 +58,44 @@ public class NotificationController {
     @GetMapping("/notifications")
     public ApiResponse<List<NotificationDocument>> list(
             @AuthenticationPrincipal AuthenticatedUser principal, HttpServletRequest request) {
+        if (userPresenceService != null) {
+            userPresenceService.markActive(principal.userId());
+        }
         return ApiResponse.ok(
                 notificationRepository.findTop50ByUserIdOrderByCreatedAtDesc(principal.userId()),
+                requestId(request));
+    }
+
+    @GetMapping("/notifications/live")
+    public ApiResponse<LiveNotificationsResponse> live(
+            @AuthenticationPrincipal AuthenticatedUser principal, HttpServletRequest request) {
+        if (userPresenceService != null) {
+            userPresenceService.markActive(principal.userId());
+        }
+        List<NotificationDocument> top =
+                notificationRepository.findTop50ByUserIdOrderByCreatedAtDesc(principal.userId());
+        List<NotificationDocument> unread =
+                top.stream().filter(n -> "UNREAD".equalsIgnoreCase(n.getStatus())).toList();
+
+        long unreadChats = 0L;
+        if (chatMessageRepository != null) {
+            unreadChats =
+                    chatMessageRepository
+                            .findByOwnerUserIdOrSeekerUserIdOrderByCreatedAtDesc(
+                                    principal.userId(), principal.userId())
+                            .stream()
+                            .filter(
+                                    (ListingChatMessageDocument m) ->
+                                            !m.isReadByRecipient()
+                                                    && !principal.userId().equals(m.getSenderUserId()))
+                            .count();
+        }
+
+        return ApiResponse.ok(
+                new LiveNotificationsResponse(
+                        unread.size(),
+                        unreadChats,
+                        unread.stream().limit(10).toList()),
                 requestId(request));
     }
 

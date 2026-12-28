@@ -82,6 +82,9 @@ describe("LoginPage Google Sign-In", () => {
       expect(
         screen.getByRole("button", { name: /Popup blocked\? Continue with Google in this tab/i })
       ).toBeDefined();
+      expect(
+        screen.getByRole("link", { name: /Forgot password\?/i }).getAttribute("href")
+      ).toBe("/auth/forgot-password");
     });
 
     capturedCallback!({ credential: "google-id-token-xyz" });

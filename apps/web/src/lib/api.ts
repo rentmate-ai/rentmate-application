@@ -130,8 +130,31 @@ async function baseRequest<T>(
     }
   }
   if (!response.ok) {
-    const detailObj = json?.detail as { error?: ApiErrorBody } | undefined;
-    const errBody = (json?.error ?? detailObj?.error) as ApiErrorBody | undefined;
+    const detailRaw = json?.detail;
+    let errBody = (json?.error ??
+      (detailRaw && typeof detailRaw === "object" && !Array.isArray(detailRaw)
+        ? (detailRaw as { error?: ApiErrorBody }).error
+        : undefined)) as ApiErrorBody | undefined;
+
+    if (!errBody && Array.isArray(detailRaw) && detailRaw.length > 0) {
+      const firstIssue = detailRaw[0] as { msg?: unknown; loc?: unknown };
+      const msg =
+        typeof firstIssue?.msg === "string"
+          ? firstIssue.msg
+          : "Validation failed for submitted input.";
+      errBody = {
+        code: `HTTP_${response.status}`,
+        message: msg,
+        requestId: "unknown",
+      };
+    } else if (!errBody && typeof detailRaw === "string" && detailRaw.trim()) {
+      errBody = {
+        code: `HTTP_${response.status}`,
+        message: detailRaw.trim(),
+        requestId: "unknown",
+      };
+    }
+
     throw new ApiClientError(
       response.status,
       errBody ?? {

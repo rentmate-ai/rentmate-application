@@ -8,10 +8,15 @@ import com.rentmate.listing.ListingDocument;
 import com.rentmate.listing.ListingEnums.ContactVisibility;
 import com.rentmate.listing.ListingEnums.ListingStatus;
 import com.rentmate.listing.ListingService;
+import com.rentmate.notification.EmailService;
 import com.rentmate.notification.NotificationDocument;
+import com.rentmate.notification.NotificationPreferenceDocument;
+import com.rentmate.notification.NotificationPreferenceRepository;
 import com.rentmate.notification.NotificationRepository;
+import com.rentmate.notification.UserPresenceService;
 import com.rentmate.user.UserDocument;
 import com.rentmate.user.UserRepository;
+import com.rentmate.user.UserStatus;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -61,10 +67,38 @@ public class InquiryService {
     private final NotificationRepository notificationRepository;
     private final AuditService auditService;
     private ListingChatMessageRepository chatMessageRepository;
+    private EmailService emailService;
+    private NotificationPreferenceRepository notificationPreferenceRepository;
+    private UserPresenceService userPresenceService;
+    private String appBaseUrl = "http://localhost:3000";
 
     @Autowired(required = false)
     public void setChatMessageRepository(ListingChatMessageRepository chatMessageRepository) {
         this.chatMessageRepository = chatMessageRepository;
+    }
+
+    @Autowired(required = false)
+    public void setEmailService(EmailService emailService) {
+        this.emailService = emailService;
+    }
+
+    @Autowired(required = false)
+    public void setNotificationPreferenceRepository(
+            NotificationPreferenceRepository notificationPreferenceRepository) {
+        this.notificationPreferenceRepository = notificationPreferenceRepository;
+    }
+
+    @Autowired(required = false)
+    public void setUserPresenceService(UserPresenceService userPresenceService) {
+        this.userPresenceService = userPresenceService;
+    }
+
+    @Autowired(required = false)
+    public void setAppBaseUrl(
+            @Value("${rentmate.app-base-url:http://localhost:3000}") String appBaseUrl) {
+        if (appBaseUrl != null && !appBaseUrl.isBlank()) {
+            this.appBaseUrl = appBaseUrl.trim().replaceAll("/+$", "");
+        }
     }
 
     public InquiryService(
@@ -101,6 +135,9 @@ public class InquiryService {
         UserDocument senderDoc = userRepository.findById(sender.userId()).orElse(null);
         String senderName = senderDoc != null ? senderDoc.getDisplayName() : "RentMate Member";
         Instant now = Instant.now();
+        if (userPresenceService != null) {
+            userPresenceService.markActive(sender.userId());
+        }
 
         InquiryDocument inquiry = new InquiryDocument();
         inquiry.setId(UUID.randomUUID().toString());
@@ -143,10 +180,23 @@ public class InquiryService {
                             "inquiryId", inquiry.getId(),
                             "listingId", listingId,
                             "listingTitle", listing.getTitle(),
-                            "senderName", senderName));
+                            "senderName", senderName,
+                            "messagePreview", previewSnippet(message)));
             notif.setSentAt(now);
             notif.setCreatedAt(now);
             notificationRepository.save(notif);
+
+            notifyRecipientByEmail(
+                    listing.getOwnerUserId(),
+                    "New inquiry for \"" + listing.getTitle() + "\"",
+                    senderName
+                            + " sent a message about your listing \""
+                            + listing.getTitle()
+                            + "\":\n\n\""
+                            + previewSnippet(message)
+                            + "\"\n\nView and reply on RentMate AI:\n"
+                            + appBaseUrl
+                            + "/inquiries");
         }
 
         String revealedEmail = null;
@@ -294,6 +344,9 @@ public class InquiryService {
                         : "RentMate Member";
         Instant now = Instant.now();
         String tid = threadId(listingId, seekerId, ownerId);
+        if (userPresenceService != null) {
+            userPresenceService.markActive(sender.userId());
+        }
 
         if (chatMessageRepository != null) {
             ListingChatMessageDocument doc = new ListingChatMessageDocument();
@@ -323,10 +376,23 @@ public class InquiryService {
                         "threadId", tid,
                         "listingId", listingId,
                         "listingTitle", listing.getTitle(),
-                        "senderName", senderName));
+                        "senderName", senderName,
+                        "messagePreview", previewSnippet(body)));
         notif.setSentAt(now);
         notif.setCreatedAt(now);
         notificationRepository.save(notif);
+
+        notifyRecipientByEmail(
+                recipientId,
+                "New message from " + senderName + " on \"" + listing.getTitle() + "\"",
+                senderName
+                        + " sent you a message regarding \""
+                        + listing.getTitle()
+                        + "\":\n\n\""
+                        + previewSnippet(body)
+                        + "\"\n\nOpen chat & reply:\n"
+                        + appBaseUrl
+                        + "/inquiries");
 
         auditService.record(
                 sender.userId(),
@@ -438,5 +504,56 @@ public class InquiryService {
 
     public static String threadId(String listingId, String seekerUserId, String ownerUserId) {
         return listingId + ":" + seekerUserId + ":" + ownerUserId;
+    }
+
+    private void notifyRecipientByEmail(
+            String recipientUserId, String subject, String messageBody) {
+        if (emailService == null || recipientUserId == null || recipientUserId.isBlank()) {
+            return;
+        }
+        if (userPresenceService != null && userPresenceService.isUserOnline(recipientUserId)) {
+            return;
+        }
+        if (notificationPreferenceRepository != null) {
+            boolean emailEnabled =
+                    notificationPreferenceRepository
+                            .findById(recipientUserId)
+                            .map(NotificationPreferenceDocument::isEmailEnabled)
+                            .orElse(true);
+            if (!emailEnabled) {
+                return;
+            }
+        }
+        userRepository
+                .findById(recipientUserId)
+                .filter(
+                        u ->
+                                u.getStatus() != UserStatus.SUSPENDED
+                                        && u.getStatus() != UserStatus.DELETED
+                                        && u.getDeletedAt() == null)
+                .filter(
+                        u ->
+                                u.getEmail() != null
+                                        && !u.getEmail().isBlank()
+                                        && u.getEmail().contains("@"))
+                .ifPresent(
+                        user -> {
+                            String recipientName =
+                                    user.getDisplayName() != null && !user.getDisplayName().isBlank()
+                                            ? user.getDisplayName()
+                                            : "there";
+                            emailService.sendAlertEmail(
+                                    user.getEmail(),
+                                    subject,
+                                    "Hi " + recipientName + ",\n\n" + messageBody);
+                        });
+    }
+
+    private static String previewSnippet(String text) {
+        if (text == null) {
+            return "";
+        }
+        String clean = text.trim();
+        return clean.length() > 500 ? clean.substring(0, 500) + "..." : clean;
     }
 }

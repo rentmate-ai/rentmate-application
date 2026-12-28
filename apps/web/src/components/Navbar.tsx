@@ -9,6 +9,7 @@ import {
   clearAuthSession,
   getStoredUser,
 } from "@/lib/api";
+import { LIVE_NOTIFICATION_COUNTS_EVENT } from "@/components/LiveNotificationsClient";
 import type { AuthUserSummary } from "@/lib/types";
 
 const PRIMARY_LINKS = [
@@ -67,6 +68,13 @@ export function Navbar() {
       return;
     }
     let cancelled = false;
+    const onLiveCounts = (e: Event) => {
+      const detail = (e as CustomEvent<{ unreadChats?: number }>).detail;
+      if (!cancelled && detail && typeof detail.unreadChats === "number") {
+        setUnreadChats(detail.unreadChats);
+      }
+    };
+    window.addEventListener(LIVE_NOTIFICATION_COUNTS_EVENT, onLiveCounts);
     const loadUnread = () => {
       apiRequest<{ unreadCount?: number }>("/api/v1/users/me/chats/unread-count")
         .then((res) => {
@@ -80,6 +88,7 @@ export function Navbar() {
     const pollTimer = window.setInterval(loadUnread, 20000);
     return () => {
       cancelled = true;
+      window.removeEventListener(LIVE_NOTIFICATION_COUNTS_EVENT, onLiveCounts);
       window.clearTimeout(initialTimer);
       window.clearInterval(pollTimer);
     };

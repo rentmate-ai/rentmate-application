@@ -27,6 +27,9 @@ interface ListingWizardProps {
 }
 
 const DRAFT_STORAGE_KEY = "rentmate_pending_post_draft";
+const AI_PROMPT_MAX_CHARS = 12000;
+const DESCRIPTION_MAX_CHARS = 5000;
+const TITLE_MAX_CHARS = 180;
 
 const AMENITY_OPTIONS: { code: string; label: string }[] = [
   { code: "WIFI", label: "Wi-Fi" },
@@ -370,14 +373,14 @@ export function ListingWizard({ initial }: ListingWizardProps) {
   function applyAiSuggestion(draft: ListingDraftSuggestion) {
     setListingType(draft.listingType);
     setPropertyType(draft.propertyType);
-    if (draft.title) setTitle(draft.title);
-    if (draft.description) setDescription(draft.description);
-    if (draft.cityName) setCityName(draft.cityName);
-    if (draft.localityName) setLocalityName(draft.localityName);
-    if (draft.stateName) setStateName(draft.stateName);
-    if (draft.postalCode) setPostalCode(draft.postalCode);
-    if (draft.publicAddress) setPublicAddress(draft.publicAddress);
-    if (draft.buildingName) setBuildingName(draft.buildingName);
+    if (draft.title) setTitle(draft.title.slice(0, TITLE_MAX_CHARS));
+    if (draft.description) setDescription(draft.description.slice(0, DESCRIPTION_MAX_CHARS));
+    if (draft.cityName) setCityName(draft.cityName.slice(0, 120));
+    if (draft.localityName) setLocalityName(draft.localityName.slice(0, 160));
+    if (draft.stateName) setStateName(draft.stateName.slice(0, 120));
+    if (draft.postalCode) setPostalCode(draft.postalCode.slice(0, 20));
+    if (draft.publicAddress) setPublicAddress(draft.publicAddress.slice(0, 250));
+    if (draft.buildingName) setBuildingName(draft.buildingName.slice(0, 160));
     if (draft.locationUrl) setLocationUrl(draft.locationUrl);
     if (draft.rentMajor != null) setRentMajor(String(draft.rentMajor));
     if (draft.depositMajor != null) setDepositMajor(String(draft.depositMajor));
@@ -416,15 +419,21 @@ export function ListingWizard({ initial }: ListingWizardProps) {
   }
 
   async function handleAiGenerate(polishOnly = false) {
-    const promptText = polishOnly
+    const rawPromptText = polishOnly
       ? aiPrompt.trim() ||
+        description.trim() ||
         `Polish listing for ${listingType.replace("_", " ")} in ${localityName || ""} ${cityName || ""}, rent ${rentMajor || ""} INR, ${furnishing.replace("_", " ")}, ${amenities.join(", ")}`
       : aiPrompt.trim();
 
-    if (promptText.length < 5) {
+    if (rawPromptText.length < 5) {
       setAiStatus("Enter a short description (at least 5 characters) for AI to extract details.");
       return;
     }
+
+    const wasTruncated = rawPromptText.length > AI_PROMPT_MAX_CHARS;
+    const promptText = wasTruncated
+      ? rawPromptText.slice(0, AI_PROMPT_MAX_CHARS)
+      : rawPromptText;
 
     setAiGenerating(true);
     setAiStatus(null);
@@ -434,6 +443,8 @@ export function ListingWizard({ initial }: ListingWizardProps) {
         ? {
             listingType,
             propertyType,
+            title: title || null,
+            description: description ? description.slice(0, 4000) : null,
             cityName: cityName || null,
             localityName: localityName || null,
             stateName: stateName || null,
@@ -474,10 +485,13 @@ export function ListingWizard({ initial }: ListingWizardProps) {
         body: JSON.stringify({ prompt: promptText, currentDraft }),
       });
       applyAiSuggestion(draft);
+      const trimNote = wasTruncated
+        ? ` (first ${AI_PROMPT_MAX_CHARS.toLocaleString()} characters analyzed)`
+        : "";
       setAiStatus(
         polishOnly
-          ? "Polished title and description with AI."
-          : `Auto-filled your listing draft (${draft.fallbackUsed ? "smart parser" : draft.modelUsed}). Review or publish right away!`
+          ? `Polished title and description with AI${trimNote}.`
+          : `Auto-filled your listing draft (${draft.fallbackUsed ? "smart parser" : draft.modelUsed})${trimNote}. Review or publish right away!`
       );
     } catch (err) {
       setAiStatus(
@@ -526,16 +540,16 @@ export function ListingWizard({ initial }: ListingWizardProps) {
     return {
       listingType,
       propertyType,
-      title,
-      description,
+      title: title.trim().slice(0, TITLE_MAX_CHARS),
+      description: description.trim().slice(0, DESCRIPTION_MAX_CHARS),
       countryCode: "IN",
-      stateName: stateName || null,
-      cityName,
-      localityName: localityName || null,
-      postalCode: postalCode || null,
-      publicAddress: publicAddress || null,
-      privateAddress: privateAddress || null,
-      buildingName: buildingName || null,
+      stateName: stateName ? stateName.trim().slice(0, 120) : null,
+      cityName: cityName.trim().slice(0, 120),
+      localityName: localityName ? localityName.trim().slice(0, 160) : null,
+      postalCode: postalCode ? postalCode.trim().slice(0, 20) : null,
+      publicAddress: publicAddress ? publicAddress.trim().slice(0, 250) : null,
+      privateAddress: privateAddress ? privateAddress.trim().slice(0, 400) : null,
+      buildingName: buildingName ? buildingName.trim().slice(0, 160) : null,
       latitude: parsedLat,
       longitude: parsedLng,
       rentMinor: Math.max(0, Math.round(rentNum * 100)),
@@ -768,6 +782,12 @@ export function ListingWizard({ initial }: ListingWizardProps) {
                 onChange={(e) => setAiPrompt(e.target.value)}
                 className="mt-3 w-full rounded-xl border border-indigo-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
               />
+              <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                <span>Paste long WhatsApp or Facebook posts — up to {AI_PROMPT_MAX_CHARS.toLocaleString()} chars supported.</span>
+                <span className={aiPrompt.length > AI_PROMPT_MAX_CHARS ? "font-semibold text-amber-700" : ""}>
+                  {aiPrompt.length.toLocaleString()} / {AI_PROMPT_MAX_CHARS.toLocaleString()}
+                </span>
+              </div>
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5">
@@ -927,6 +947,7 @@ export function ListingWizard({ initial }: ListingWizardProps) {
                       type="text"
                       required
                       minLength={5}
+                      maxLength={TITLE_MAX_CHARS}
                       placeholder="e.g. Furnished single room in Koramangala 4th Block"
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
@@ -1240,11 +1261,15 @@ export function ListingWizard({ initial }: ListingWizardProps) {
                   </div>
                   <textarea
                     rows={4}
+                    maxLength={DESCRIPTION_MAX_CHARS}
                     placeholder="Describe the room, flatmates, nearby transit, and house rules..."
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                   />
+                  <div className="mt-1 text-right text-[11px] text-slate-400">
+                    {description.length.toLocaleString()} / {DESCRIPTION_MAX_CHARS.toLocaleString()}
+                  </div>
                 </div>
 
                 <div>

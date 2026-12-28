@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -33,6 +34,12 @@ public class ProactiveMatchingService {
     private final UserRepository userRepository;
     private final EmailService emailService;
     private final String appBaseUrl;
+    private UserPresenceService userPresenceService;
+
+    @Autowired(required = false)
+    public void setUserPresenceService(UserPresenceService userPresenceService) {
+        this.userPresenceService = userPresenceService;
+    }
 
     public ProactiveMatchingService(
             SavedSearchRepository savedSearchRepository,
@@ -253,7 +260,9 @@ public class ProactiveMatchingService {
         search.setLastMatchedAt(now);
         savedSearchRepository.save(search);
 
-        if (prefs.isEmailEnabled()) {
+        boolean receiverOnline =
+                userPresenceService != null && userPresenceService.isUserOnline(search.getUserId());
+        if (prefs.isEmailEnabled() && !receiverOnline) {
             userRepository
                     .findById(search.getUserId())
                     .map(UserDocument::getEmail)

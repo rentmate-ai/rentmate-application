@@ -2,11 +2,13 @@ package com.rentmate.auth;
 
 import com.rentmate.auth.AuthDtos.ActionAckResponse;
 import com.rentmate.auth.AuthDtos.AuthTokenResponse;
+import com.rentmate.auth.AuthDtos.ForgotPasswordRequest;
 import com.rentmate.auth.AuthDtos.GoogleAuthConfigResponse;
 import com.rentmate.auth.AuthDtos.GoogleLoginRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.LogoutRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
+import com.rentmate.auth.AuthDtos.ResetPasswordRequest;
 import com.rentmate.auth.AuthDtos.SignupRequest;
 import com.rentmate.auth.AuthDtos.VerifyEmailRequest;
 import com.rentmate.common.api.ApiResponse;
@@ -78,6 +80,18 @@ public class AuthController {
     public ApiResponse<ActionAckResponse> verifyEmail(
             @Valid @RequestBody VerifyEmailRequest req, HttpServletRequest request) {
         return ApiResponse.ok(authService.verifyEmail(req), requestId(request));
+    }
+
+    @PostMapping("/forgot-password")
+    public ApiResponse<ActionAckResponse> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest req, HttpServletRequest request) {
+        return ApiResponse.ok(authService.requestPasswordReset(req), requestId(request));
+    }
+
+    @PostMapping("/reset-password")
+    public ApiResponse<ActionAckResponse> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest req, HttpServletRequest request) {
+        return ApiResponse.ok(authService.resetPassword(req), requestId(request));
     }
 
     private String requestId(HttpServletRequest request) {

@@ -118,6 +118,45 @@ Map: https://maps.google.com/?q=17.419,78.347
     )
     assert family_draft.tenantPreference == "FAMILY"
 
+
+def test_long_listing_prompt_over_2000_chars_extracts_all_details(monkeypatch):
+    from app.api.conversations import orchestrator
+    monkeypatch.setattr(orchestrator.llm, "api_key", "")
+
+    filler_notes = (
+        "Spacious ventilated balcony facing the central park, 24x7 water supply, "
+        "covered two-wheeler and car parking, walkable grocery stores, gyms, cafes, "
+        "and calm residential lanes near major IT parks. "
+    ) * 20
+    assert len(filler_notes) > 2200
+
+    long_prompt = (
+        "Male flatmate replacement needed in furnished 3BHK flat at Golf Edge, "
+        "Financial District, Hyderabad.\n"
+        f"{filler_notes}\n"
+        "Rent: ₹24,500/month\n"
+        "Security Deposit: ₹50,000\n"
+        "Setup Cost: ₹12,000\n"
+        "Maid: available ₹1,500/month\n"
+        "Amenities: AC, WiFi, Washing Machine, Fridge"
+    )
+    assert len(long_prompt) > 2400
+
+    res = client.post(
+        "/api/v1/ai/listings/draft-from-text",
+        json={"prompt": long_prompt},
+    )
+    assert res.status_code == 200
+    body = res.json()["data"]
+    assert body["listingType"] == "REPLACEMENT"
+    assert body["cityName"] == "Hyderabad"
+    assert body["rentMajor"] == 24500
+    assert body["depositMajor"] == 50000
+    assert body["setupCostMajor"] == 12000
+    assert body["maidAvailable"] is True
+    assert body["maidCostMonthlyMajor"] == 1500
+    assert len(body["description"]) <= 4800
+
     bachelors_draft = extract_listing_draft_deterministic(
         "2BHK in Kondapur Hyderabad open for bachelors, rent 24k"
     )

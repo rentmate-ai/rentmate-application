@@ -39,7 +39,7 @@ class ExplainMatchRequest(BaseModel):
 
 
 class GenerateListingDraftRequest(BaseModel):
-    prompt: str = Field(min_length=5, max_length=2000)
+    prompt: str = Field(min_length=5, max_length=12000)
     currentDraft: Optional[dict[str, Any]] = None
 
 

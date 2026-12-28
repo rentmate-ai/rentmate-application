@@ -151,4 +151,83 @@ describe("ListingWizard", () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("handles long AI Quick-Post text over 2000 characters and auto-fills the form", async () => {
+    const longFiller = "Quiet gated society near metro station, parks, and supermarkets. ".repeat(40);
+    const longPrompt = `Replacement for furnished 2BHK in Indiranagar Bengaluru. ${longFiller} Rent 22000, deposit 44000, setup cost 7500.`;
+    expect(longPrompt.length).toBeGreaterThan(2200);
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          data: {
+            listingType: "REPLACEMENT",
+            propertyType: "APARTMENT",
+            title: "Furnished Replacement Room in Indiranagar, Bengaluru",
+            description: "Furnished replacement room in Indiranagar, Bengaluru.",
+            cityName: "Bengaluru",
+            localityName: "Indiranagar",
+            stateName: "Karnataka",
+            postalCode: null,
+            publicAddress: null,
+            buildingName: null,
+            locationUrl: null,
+            rentMajor: 22000,
+            depositMajor: 44000,
+            billingPeriod: "MONTHLY",
+            brokerageType: "NO_BROKERAGE",
+            availableFrom: null,
+            furnishing: "FURNISHED",
+            occupancyType: "SINGLE",
+            bhk: "2BHK",
+            amenities: ["WIFI"],
+            setupCostMajor: 7500,
+            maintenanceMonthlyMajor: null,
+            maidAvailable: null,
+            maidCostMonthlyMajor: null,
+            cookAvailable: null,
+            cookCostMonthlyMajor: null,
+            otherMonthlyCostsNote: null,
+            tenantPreference: "ANY",
+            dietPreference: null,
+            houseRules: [],
+            customAttributes: [],
+            missingFields: [],
+            highlights: ["Replacement Tenant Needed", "Indiranagar, Bengaluru", "₹22,000/monthly"],
+            fallbackUsed: false,
+            modelUsed: "gemini:gemini-2.0-flash",
+          },
+          meta: { requestId: "req-long-ai" },
+        }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ListingWizard />);
+
+    fireEvent.change(screen.getByLabelText("Describe your listing for AI"), {
+      target: { value: longPrompt },
+    });
+    expect(screen.getByText(/\/ 12,000/)).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /Auto-Fill with AI/i }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(
+        (
+          screen.getByPlaceholderText(
+            "e.g. Furnished single room in Koramangala 4th Block"
+          ) as HTMLInputElement
+        ).value
+      ).toContain("Indiranagar");
+      expect(
+        (screen.getByPlaceholderText("e.g. Bengaluru, Hyderabad, Pune") as HTMLInputElement).value
+      ).toBe("Bengaluru");
+    });
+
+    const bodySent = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(bodySent.prompt.length).toBeGreaterThan(2200);
+  });
 });

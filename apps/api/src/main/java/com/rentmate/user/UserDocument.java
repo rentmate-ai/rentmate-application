@@ -24,6 +24,7 @@ public class UserDocument {
     private Instant emailVerifiedAt;
     private Instant phoneVerifiedAt;
     private Instant lastLoginAt;
+    private Instant lastActiveAt;
     private String blockedReason;
     private Instant blockedAt;
     private String blockedBy;
@@ -157,6 +158,14 @@ public class UserDocument {
 
     public void setLastLoginAt(Instant lastLoginAt) {
         this.lastLoginAt = lastLoginAt;
+    }
+
+    public Instant getLastActiveAt() {
+        return lastActiveAt;
+    }
+
+    public void setLastActiveAt(Instant lastActiveAt) {
+        this.lastActiveAt = lastActiveAt;
     }
 
     public String getBlockedReason() {

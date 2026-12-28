@@ -5,13 +5,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.rentmate.audit.AuditService;
+import com.rentmate.auth.AuthDtos.ActionAckResponse;
 import com.rentmate.auth.AuthDtos.AuthTokenResponse;
+import com.rentmate.auth.AuthDtos.ForgotPasswordRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
+import com.rentmate.auth.AuthDtos.ResetPasswordRequest;
 import com.rentmate.auth.AuthDtos.SignupRequest;
 import com.rentmate.auth.AuthDtos.VerifyEmailRequest;
 import com.rentmate.common.crypto.TokenHashUtil;
@@ -24,6 +28,7 @@ import com.rentmate.user.UserRepository;
 import com.rentmate.user.UserRole;
 import com.rentmate.user.UserStatus;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -233,5 +238,86 @@ class AuthServiceTest {
         assertThat(resp.user().emailVerified()).isTrue();
         assertThat(resp.user().status()).isEqualTo(UserStatus.ACTIVE);
         assertThat(resp.accessToken()).isNotBlank();
+    }
+
+    @Test
+    void forgotAndResetPasswordFlowIssuesTokenUpdatesHashAndRevokesSessions() {
+        UserDocument user = new UserDocument();
+        user.setId("user-reset-1");
+        user.setEmail("reset@example.com");
+        user.setStatus(UserStatus.ACTIVE);
+        user.setPasswordHash(passwordEncoder.encode("OldPass#123"));
+
+        when(userRepository.findByEmailIgnoreCase("reset@example.com")).thenReturn(Optional.of(user));
+        when(userRepository.findByEmailIgnoreCase("missing@example.com")).thenReturn(Optional.empty());
+        when(authTokenRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        ActionAckResponse unknownAck =
+                authService.requestPasswordReset(new ForgotPasswordRequest("missing@example.com"));
+        assertThat(unknownAck.message()).contains("If an account exists");
+        verify(emailService, never()).sendPasswordResetEmail(eq("missing@example.com"), any());
+
+        ActionAckResponse knownAck =
+                authService.requestPasswordReset(new ForgotPasswordRequest("Reset@example.com"));
+        assertThat(knownAck.message()).contains("If an account exists");
+
+        ArgumentCaptor<String> rawTokenCaptor = ArgumentCaptor.forClass(String.class);
+        verify(emailService).sendPasswordResetEmail(eq("reset@example.com"), rawTokenCaptor.capture());
+        String rawResetToken = rawTokenCaptor.getValue();
+        assertThat(rawResetToken).isNotBlank();
+
+        AuthTokenDocument storedToken =
+                new AuthTokenDocument(
+                        "tok-reset-1",
+                        "user-reset-1",
+                        AuthTokenDocument.TokenPurpose.PASSWORD_RESET,
+                        TokenHashUtil.sha256Hex(rawResetToken),
+                        Instant.now().plusSeconds(3600),
+                        null,
+                        Instant.now());
+        when(authTokenRepository.findByTokenHashAndPurpose(
+                        TokenHashUtil.sha256Hex(rawResetToken),
+                        AuthTokenDocument.TokenPurpose.PASSWORD_RESET))
+                .thenReturn(Optional.of(storedToken));
+        when(userRepository.findById("user-reset-1")).thenReturn(Optional.of(user));
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        RefreshSessionDocument activeSession =
+                new RefreshSessionDocument(
+                        "sess-1",
+                        "user-reset-1",
+                        "hash-1",
+                        Instant.now().plusSeconds(3600),
+                        null,
+                        "web",
+                        Instant.now());
+        when(refreshSessionRepository.findByUserIdAndRevokedAtIsNull("user-reset-1"))
+                .thenReturn(List.of(activeSession));
+
+        ActionAckResponse resetAck =
+                authService.resetPassword(new ResetPasswordRequest(rawResetToken, "NewPass#999"));
+        assertThat(resetAck.message()).contains("Password updated successfully");
+        assertThat(passwordEncoder.matches("NewPass#999", user.getPasswordHash())).isTrue();
+        verify(refreshSessionRepository).saveAll(any());
+
+        AuthTokenDocument usedToken =
+                new AuthTokenDocument(
+                        "tok-reset-1",
+                        "user-reset-1",
+                        AuthTokenDocument.TokenPurpose.PASSWORD_RESET,
+                        TokenHashUtil.sha256Hex(rawResetToken),
+                        Instant.now().plusSeconds(3600),
+                        Instant.now(),
+                        Instant.now());
+        when(authTokenRepository.findByTokenHashAndPurpose(
+                        TokenHashUtil.sha256Hex(rawResetToken),
+                        AuthTokenDocument.TokenPurpose.PASSWORD_RESET))
+                .thenReturn(Optional.of(usedToken));
+
+        assertThatThrownBy(
+                        () ->
+                                authService.resetPassword(
+                                        new ResetPasswordRequest(rawResetToken, "AnotherPass#1")))
+                .isInstanceOf(BadRequestException.class);
     }
 }

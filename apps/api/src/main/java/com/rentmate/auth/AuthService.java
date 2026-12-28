@@ -4,10 +4,12 @@ import com.rentmate.audit.AuditService;
 import com.rentmate.auth.AuthDtos.ActionAckResponse;
 import com.rentmate.auth.AuthDtos.AuthTokenResponse;
 import com.rentmate.auth.AuthDtos.AuthUserSummary;
+import com.rentmate.auth.AuthDtos.ForgotPasswordRequest;
 import com.rentmate.auth.AuthDtos.GoogleAuthConfigResponse;
 import com.rentmate.auth.AuthDtos.GoogleLoginRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
+import com.rentmate.auth.AuthDtos.ResetPasswordRequest;
 import com.rentmate.auth.AuthDtos.SignupRequest;
 import com.rentmate.auth.AuthDtos.VerifyEmailRequest;
 import com.rentmate.common.crypto.TokenHashUtil;
@@ -337,23 +339,8 @@ public class AuthService {
 
     public ActionAckResponse logoutAll(String userId) {
         Instant now = Instant.now();
-        List<RefreshSessionDocument> active =
-                refreshSessionRepository.findByUserIdAndRevokedAtIsNull(userId);
-        List<RefreshSessionDocument> revoked =
-                active.stream()
-                        .map(
-                                s ->
-                                        new RefreshSessionDocument(
-                                                s.id(),
-                                                s.userId(),
-                                                s.tokenHash(),
-                                                s.expiresAt(),
-                                                now,
-                                                s.deviceLabel(),
-                                                s.createdAt()))
-                        .toList();
-        refreshSessionRepository.saveAll(revoked);
-        auditService.record(userId, "USER_LOGGED_OUT_ALL", "USER", userId, Map.of("revokedCount", revoked.size()));
+        int revokedCount = revokeActiveSessions(userId, now);
+        auditService.record(userId, "USER_LOGGED_OUT_ALL", "USER", userId, Map.of("revokedCount", revokedCount));
         return new ActionAckResponse("All active sessions revoked.");
     }
 
@@ -385,6 +372,97 @@ public class AuthService {
         markTokenUsed(tokenDoc, now);
         auditService.record(user.getId(), "EMAIL_VERIFIED", "USER", user.getId(), Map.of());
         return new ActionAckResponse("Email verified successfully.");
+    }
+
+    public ActionAckResponse requestPasswordReset(ForgotPasswordRequest req) {
+        String normalizedEmail = req.email().trim().toLowerCase(Locale.ROOT);
+        userRepository
+                .findByEmailIgnoreCase(normalizedEmail)
+                .filter(
+                        u ->
+                                u.getStatus() != UserStatus.DELETED
+                                        && u.getStatus() != UserStatus.SUSPENDED)
+                .ifPresent(
+                        user -> {
+                            String resetToken =
+                                    issueActionToken(
+                                            user.getId(),
+                                            AuthTokenDocument.TokenPurpose.PASSWORD_RESET,
+                                            1);
+                            emailService.sendPasswordResetEmail(normalizedEmail, resetToken);
+                            auditService.record(
+                                    user.getId(),
+                                    "PASSWORD_RESET_REQUESTED",
+                                    "USER",
+                                    user.getId(),
+                                    Map.of());
+                        });
+        return new ActionAckResponse(
+                "If an account exists for that email, we have sent password reset instructions.");
+    }
+
+    public ActionAckResponse resetPassword(ResetPasswordRequest req) {
+        Instant now = Instant.now();
+        String hash = TokenHashUtil.sha256Hex(req.token());
+        AuthTokenDocument tokenDoc =
+                authTokenRepository
+                        .findByTokenHashAndPurpose(
+                                hash, AuthTokenDocument.TokenPurpose.PASSWORD_RESET)
+                        .orElseThrow(
+                                () ->
+                                        new BadRequestException(
+                                                "INVALID_TOKEN",
+                                                "Password reset link is invalid."));
+
+        if (!tokenDoc.isUsable(now)) {
+            throw new BadRequestException(
+                    "EXPIRED_TOKEN", "Password reset link has expired or already been used.");
+        }
+
+        UserDocument user =
+                userRepository
+                        .findById(tokenDoc.userId())
+                        .orElseThrow(
+                                () ->
+                                        new BadRequestException(
+                                                "INVALID_TOKEN", "Account not found."));
+
+        if (user.getStatus() == UserStatus.DELETED || user.getStatus() == UserStatus.SUSPENDED) {
+            throw new UnauthorizedException("ACCOUNT_DISABLED", "This account cannot be accessed.");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
+        user.setUpdatedAt(now);
+        userRepository.save(user);
+
+        markTokenUsed(tokenDoc, now);
+        revokeActiveSessions(user.getId(), now);
+        auditService.record(
+                user.getId(), "PASSWORD_RESET_COMPLETED", "USER", user.getId(), Map.of());
+        return new ActionAckResponse("Password updated successfully. You can now sign in.");
+    }
+
+    private int revokeActiveSessions(String userId, Instant now) {
+        List<RefreshSessionDocument> active =
+                refreshSessionRepository.findByUserIdAndRevokedAtIsNull(userId);
+        if (active.isEmpty()) {
+            return 0;
+        }
+        List<RefreshSessionDocument> revoked =
+                active.stream()
+                        .map(
+                                s ->
+                                        new RefreshSessionDocument(
+                                                s.id(),
+                                                s.userId(),
+                                                s.tokenHash(),
+                                                s.expiresAt(),
+                                                now,
+                                                s.deviceLabel(),
+                                                s.createdAt()))
+                        .toList();
+        refreshSessionRepository.saveAll(revoked);
+        return revoked.size();
     }
 
     private AuthTokenResponse createSessionResponse(UserDocument user, String deviceLabel) {

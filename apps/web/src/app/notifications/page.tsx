@@ -2,6 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import {
+  isSoundAlertsEnabled,
+  playNotificationSound,
+  setSoundAlertsEnabled,
+} from "@/components/LiveNotificationsClient";
 import { Navbar } from "@/components/Navbar";
 import { ApiClientError, apiRequest } from "@/lib/api";
 
@@ -23,6 +28,10 @@ export default function NotificationsPage() {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [browserPerm, setBrowserPerm] = useState<NotificationPermission | "unsupported">(
+    "unsupported"
+  );
 
   async function load() {
     try {
@@ -38,8 +47,23 @@ export default function NotificationsPage() {
   }
 
   useEffect(() => {
+    setSoundEnabled(isSoundAlertsEnabled());
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setBrowserPerm(window.Notification.permission);
+    }
     load();
   }, []);
+
+  async function enableBrowserPush() {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    const perm = await window.Notification.requestPermission();
+    setBrowserPerm(perm);
+    if (perm === "granted") {
+      new window.Notification("RentMate AI Push Alerts Enabled", {
+        body: "You will hear a chime and see popups while active on RentMate AI.",
+      });
+    }
+  }
 
   async function markRead(id: string) {
     await apiRequest(`/api/v1/notifications/${id}/read`, { method: "PATCH" });
@@ -71,7 +95,7 @@ export default function NotificationsPage() {
         )}
 
         {prefs && (
-          <div className="mt-6 flex flex-wrap gap-6 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
+          <div className="mt-6 flex flex-wrap items-center gap-6 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
             <label className="flex items-center gap-2 font-medium text-slate-700">
               <input
                 type="checkbox"
@@ -86,8 +110,42 @@ export default function NotificationsPage() {
                 checked={prefs.emailEnabled}
                 onChange={() => togglePref("emailEnabled")}
               />
-              Email Alerts
+              Email Alerts (only when offline)
             </label>
+            <label className="flex items-center gap-2 font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={soundEnabled}
+                onChange={() => {
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  setSoundAlertsEnabled(next);
+                  if (next) playNotificationSound();
+                }}
+              />
+              Alert Sound Chime
+            </label>
+            <button
+              type="button"
+              onClick={() => playNotificationSound()}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              🔊 Test Sound
+            </button>
+            {browserPerm !== "unsupported" && (
+              <button
+                type="button"
+                onClick={enableBrowserPush}
+                disabled={browserPerm === "granted"}
+                className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-70"
+              >
+                {browserPerm === "granted"
+                  ? "✓ Browser Push Active"
+                  : browserPerm === "denied"
+                    ? "Browser Push Blocked (check site settings)"
+                    : "🔔 Enable Browser Push Popups"}
+              </button>
+            )}
           </div>
         )}
 

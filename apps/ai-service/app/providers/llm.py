@@ -165,7 +165,7 @@ class LLMService:
         self, prompt: str, current_draft: Optional[dict[str, Any]] = None
     ) -> ListingDraftSuggestion:
         """Uses configured LLM to structure a rental listing draft with deterministic fallback."""
-        clean_prompt = sanitize_untrusted_text(prompt, 2000)
+        clean_prompt = sanitize_untrusted_text(prompt, 12000)
         baseline = extract_listing_draft_deterministic(clean_prompt, current_draft)
 
         if not self.has_live_key():
@@ -260,6 +260,25 @@ class LLMService:
             merged_fields["customAttributes"] = list(merged_custom.values())
 
             draft = ListingDraftSuggestion.model_validate(merged_fields)
+            # Keep generated strings within backend ListingDtos @Size constraints
+            if draft.title:
+                draft.title = draft.title.strip()[:180]
+            if draft.description:
+                draft.description = draft.description.strip()[:5000]
+            if draft.cityName:
+                draft.cityName = draft.cityName.strip()[:120]
+            if draft.localityName:
+                draft.localityName = draft.localityName.strip()[:160]
+            if draft.stateName:
+                draft.stateName = draft.stateName.strip()[:120]
+            if draft.postalCode:
+                draft.postalCode = draft.postalCode.strip()[:20]
+            if draft.publicAddress:
+                draft.publicAddress = draft.publicAddress.strip()[:250]
+            if draft.buildingName:
+                draft.buildingName = draft.buildingName.strip()[:160]
+            if draft.otherMonthlyCostsNote:
+                draft.otherMonthlyCostsNote = draft.otherMonthlyCostsNote.strip()[:500]
             draft.fallbackUsed = False
             draft.modelUsed = f"{self.provider}:{self.model}"
             draft.missingFields = compute_missing_fields(draft)

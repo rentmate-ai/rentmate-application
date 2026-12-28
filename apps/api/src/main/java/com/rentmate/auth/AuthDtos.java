@@ -30,6 +30,12 @@ public final class AuthDtos {
 
     public record VerifyEmailRequest(@NotBlank String token) {}
 
+    public record ForgotPasswordRequest(@NotBlank @Email String email) {}
+
+    public record ResetPasswordRequest(
+            @NotBlank String token,
+            @NotBlank @Size(min = 8, max = 128) String newPassword) {}
+
     public record GoogleLoginRequest(
             @NotBlank String idToken, String deviceLabel, Set<UserRole> roles) {}
 
