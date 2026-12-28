@@ -30,6 +30,8 @@ public final class AuthDtos {
 
     public record VerifyEmailRequest(@NotBlank String token) {}
 
+    public record ResendVerificationRequest(@NotBlank @Email String email) {}
+
     public record ForgotPasswordRequest(@NotBlank @Email String email) {}
 
     public record ResetPasswordRequest(

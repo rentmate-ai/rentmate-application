@@ -24,6 +24,9 @@ export default function SignupPage() {
   const [city, setCity] = useState("");
   const [roles, setRoles] = useState<UserRole[]>(["SEEKER", "OWNER"]);
   const [error, setError] = useState<string | null>(null);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   function toggleRole(role: UserRole) {
@@ -49,6 +52,10 @@ export default function SignupPage() {
           roles: roles.length > 0 ? roles : ["SEEKER"],
         }),
       });
+      if (session.user.status === "PENDING_VERIFICATION" || !session.user.emailVerified) {
+        setPendingEmail(session.user.email || email.trim());
+        return;
+      }
       saveAuthSession(session);
       if (session.user.roles?.includes("ADMIN") || session.user.roles?.includes("DATA_OPS")) {
         router.push("/admin");
@@ -60,6 +67,72 @@ export default function SignupPage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleResendVerification() {
+    if (!pendingEmail) return;
+    setResending(true);
+    setResendMessage(null);
+    try {
+      const res = await apiRequest<{ message: string }>("/api/v1/auth/resend-verification", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email: pendingEmail }),
+      });
+      setResendMessage(
+        res?.message || "A fresh verification link has been sent to your email."
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Failed to resend verification email."
+      );
+    } finally {
+      setResending(false);
+    }
+  }
+
+  if (pendingEmail) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <Navbar />
+        <main className="mx-auto max-w-md px-6 py-12">
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+            <h1 className="text-2xl font-bold text-slate-900">Verify your email</h1>
+            <p className="mt-2 text-sm text-slate-600">
+              We sent a verification link to{" "}
+              <strong className="text-slate-900">{pendingEmail}</strong>. Click the link in your
+              inbox (or Spam folder) to activate your account before signing in.
+            </p>
+            {error && (
+              <div className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+                {error}
+              </div>
+            )}
+            {resendMessage && (
+              <div className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+                {resendMessage}
+              </div>
+            )}
+            <div className="mt-6 space-y-3">
+              <Link
+                href="/auth/login"
+                className="inline-block w-full rounded-xl bg-indigo-600 py-2.5 text-center text-sm font-semibold text-white hover:bg-indigo-700"
+              >
+                Go to Sign In →
+              </Link>
+              <button
+                type="button"
+                disabled={resending}
+                onClick={handleResendVerification}
+                className="w-full rounded-xl border border-slate-300 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                {resending ? "Sending..." : "Resend verification email"}
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
   }
 
   return (

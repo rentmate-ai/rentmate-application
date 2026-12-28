@@ -179,34 +179,6 @@ export function GoogleSignInButton({
     };
   }, [clientId, buttonText, router]);
 
-  function startSameTabRedirect() {
-    if (!clientId || typeof window === "undefined") return;
-    const nonce =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    try {
-      window.sessionStorage.setItem(GOOGLE_NONCE_KEY, nonce);
-      if (rolesRef.current && rolesRef.current.length > 0) {
-        window.sessionStorage.setItem(GOOGLE_ROLES_KEY, JSON.stringify(rolesRef.current));
-      } else {
-        window.sessionStorage.removeItem(GOOGLE_ROLES_KEY);
-      }
-    } catch {
-      // ignore storage errors
-    }
-
-    const redirectUri = `${window.location.origin}/auth/google/callback`;
-    const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-    authUrl.searchParams.set("client_id", clientId);
-    authUrl.searchParams.set("redirect_uri", redirectUri);
-    authUrl.searchParams.set("response_type", "id_token");
-    authUrl.searchParams.set("scope", "openid email profile");
-    authUrl.searchParams.set("nonce", nonce);
-    authUrl.searchParams.set("prompt", "select_account");
-    window.location.assign(authUrl.toString());
-  }
-
   if (!loadedConfig) {
     return null;
   }
@@ -229,16 +201,6 @@ export function GoogleSignInButton({
         <span className="w-full border-t border-slate-200" />
       </div>
       <div ref={containerRef} className="flex min-h-[42px] items-center justify-center" />
-      <div className="text-center">
-        <button
-          type="button"
-          onClick={startSameTabRedirect}
-          disabled={busy}
-          className="text-[11px] font-medium text-indigo-600 hover:underline disabled:opacity-50"
-        >
-          Popup blocked? Continue with Google in this tab →
-        </button>
-      </div>
       {busy && (
         <p className="text-center text-xs font-medium text-indigo-600">
           Signing in with Google...

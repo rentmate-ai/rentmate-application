@@ -8,6 +8,7 @@ import com.rentmate.auth.AuthDtos.GoogleLoginRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.LogoutRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
+import com.rentmate.auth.AuthDtos.ResendVerificationRequest;
 import com.rentmate.auth.AuthDtos.ResetPasswordRequest;
 import com.rentmate.auth.AuthDtos.SignupRequest;
 import com.rentmate.auth.AuthDtos.VerifyEmailRequest;
@@ -80,6 +81,12 @@ public class AuthController {
     public ApiResponse<ActionAckResponse> verifyEmail(
             @Valid @RequestBody VerifyEmailRequest req, HttpServletRequest request) {
         return ApiResponse.ok(authService.verifyEmail(req), requestId(request));
+    }
+
+    @PostMapping("/resend-verification")
+    public ApiResponse<ActionAckResponse> resendVerification(
+            @Valid @RequestBody ResendVerificationRequest req, HttpServletRequest request) {
+        return ApiResponse.ok(authService.resendVerification(req), requestId(request));
     }
 
     @PostMapping("/forgot-password")

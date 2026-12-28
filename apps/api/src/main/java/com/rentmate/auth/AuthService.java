@@ -9,12 +9,14 @@ import com.rentmate.auth.AuthDtos.GoogleAuthConfigResponse;
 import com.rentmate.auth.AuthDtos.GoogleLoginRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
+import com.rentmate.auth.AuthDtos.ResendVerificationRequest;
 import com.rentmate.auth.AuthDtos.ResetPasswordRequest;
 import com.rentmate.auth.AuthDtos.SignupRequest;
 import com.rentmate.auth.AuthDtos.VerifyEmailRequest;
 import com.rentmate.common.crypto.TokenHashUtil;
 import com.rentmate.common.exception.BadRequestException;
 import com.rentmate.common.exception.ConflictException;
+import com.rentmate.common.exception.ForbiddenException;
 import com.rentmate.common.exception.UnauthorizedException;
 import com.rentmate.notification.EmailService;
 import com.rentmate.user.UserDocument;
@@ -184,6 +186,11 @@ public class AuthService {
         if (user.getPasswordHash() == null
                 || !passwordEncoder.matches(req.password(), user.getPasswordHash())) {
             throw new UnauthorizedException("INVALID_CREDENTIALS", "Invalid email or password.");
+        }
+        if (user.getStatus() == UserStatus.PENDING_VERIFICATION) {
+            throw new ForbiddenException(
+                    "EMAIL_NOT_VERIFIED",
+                    "Please verify your email address before signing in. Check your inbox or resend the verification email.");
         }
 
         if (adminBootstrapEmails.contains(normalizedEmail)) {
@@ -372,6 +379,33 @@ public class AuthService {
         markTokenUsed(tokenDoc, now);
         auditService.record(user.getId(), "EMAIL_VERIFIED", "USER", user.getId(), Map.of());
         return new ActionAckResponse("Email verified successfully.");
+    }
+
+    public ActionAckResponse resendVerification(ResendVerificationRequest req) {
+        String normalizedEmail = req.email().trim().toLowerCase(Locale.ROOT);
+        userRepository
+                .findByEmailIgnoreCase(normalizedEmail)
+                .filter(
+                        u ->
+                                u.getStatus() == UserStatus.PENDING_VERIFICATION
+                                        && u.getEmailVerifiedAt() == null)
+                .ifPresent(
+                        user -> {
+                            String verifyToken =
+                                    issueActionToken(
+                                            user.getId(),
+                                            AuthTokenDocument.TokenPurpose.EMAIL_VERIFY,
+                                            24);
+                            emailService.sendVerificationEmail(normalizedEmail, verifyToken);
+                            auditService.record(
+                                    user.getId(),
+                                    "VERIFICATION_EMAIL_RESENT",
+                                    "USER",
+                                    user.getId(),
+                                    Map.of());
+                        });
+        return new ActionAckResponse(
+                "If your account is pending verification, a fresh verification link has been sent to your email.");
     }
 
     public ActionAckResponse requestPasswordReset(ForgotPasswordRequest req) {

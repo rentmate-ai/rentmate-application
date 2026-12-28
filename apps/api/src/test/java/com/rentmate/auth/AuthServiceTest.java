@@ -15,12 +15,14 @@ import com.rentmate.auth.AuthDtos.AuthTokenResponse;
 import com.rentmate.auth.AuthDtos.ForgotPasswordRequest;
 import com.rentmate.auth.AuthDtos.LoginRequest;
 import com.rentmate.auth.AuthDtos.RefreshRequest;
+import com.rentmate.auth.AuthDtos.ResendVerificationRequest;
 import com.rentmate.auth.AuthDtos.ResetPasswordRequest;
 import com.rentmate.auth.AuthDtos.SignupRequest;
 import com.rentmate.auth.AuthDtos.VerifyEmailRequest;
 import com.rentmate.common.crypto.TokenHashUtil;
 import com.rentmate.common.exception.BadRequestException;
 import com.rentmate.common.exception.ConflictException;
+import com.rentmate.common.exception.ForbiddenException;
 import com.rentmate.common.exception.UnauthorizedException;
 import com.rentmate.notification.EmailService;
 import com.rentmate.user.UserDocument;
@@ -319,5 +321,60 @@ class AuthServiceTest {
                                 authService.resetPassword(
                                         new ResetPasswordRequest(rawResetToken, "AnotherPass#1")))
                 .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    void manualLoginRequiresEmailVerificationAndResendIssuesFreshToken() {
+        UserDocument pendingUser = new UserDocument();
+        pendingUser.setId("user-pending-1");
+        pendingUser.setEmail("pending@example.com");
+        pendingUser.setPasswordHash(passwordEncoder.encode("StrongPass#2026"));
+        pendingUser.setStatus(UserStatus.PENDING_VERIFICATION);
+        pendingUser.setRoles(Set.of(UserRole.SEEKER));
+
+        when(userRepository.findByEmailIgnoreCase("pending@example.com"))
+                .thenReturn(Optional.of(pendingUser));
+        when(authTokenRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(userRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(refreshSessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThatThrownBy(
+                        () ->
+                                authService.login(
+                                        new LoginRequest(
+                                                "pending@example.com", "StrongPass#2026", "web")))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("verify your email");
+
+        ActionAckResponse resendAck =
+                authService.resendVerification(
+                        new ResendVerificationRequest("Pending@example.com"));
+        assertThat(resendAck.message()).contains("verification link");
+
+        ArgumentCaptor<String> verifyTokenCaptor = ArgumentCaptor.forClass(String.class);
+        verify(emailService).sendVerificationEmail(eq("pending@example.com"), verifyTokenCaptor.capture());
+        String rawVerifyToken = verifyTokenCaptor.getValue();
+
+        AuthTokenDocument verifyDoc =
+                new AuthTokenDocument(
+                        "tok-ver-1",
+                        "user-pending-1",
+                        AuthTokenDocument.TokenPurpose.EMAIL_VERIFY,
+                        TokenHashUtil.sha256Hex(rawVerifyToken),
+                        Instant.now().plusSeconds(3600),
+                        null,
+                        Instant.now());
+        when(authTokenRepository.findByTokenHashAndPurpose(
+                        TokenHashUtil.sha256Hex(rawVerifyToken),
+                        AuthTokenDocument.TokenPurpose.EMAIL_VERIFY))
+                .thenReturn(Optional.of(verifyDoc));
+        when(userRepository.findById("user-pending-1")).thenReturn(Optional.of(pendingUser));
+
+        authService.verifyEmail(new VerifyEmailRequest(rawVerifyToken));
+
+        AuthTokenResponse loggedIn =
+                authService.login(new LoginRequest("pending@example.com", "StrongPass#2026", "web"));
+        assertThat(loggedIn.accessToken()).isNotBlank();
+        assertThat(loggedIn.user().emailVerified()).isTrue();
     }
 }
